@@ -245,6 +245,28 @@ export async function runCommandTarget(params: {
   return invoke("run_command_target_cmd", params);
 }
 
+export async function pickFolder(initialPath?: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return window.prompt("请输入或选择工作目录路径:", initialPath || "D:/YDW/GROMACS-Studio/demo_run");
+  }
+  return invoke("pick_folder", { initialPath: initialPath ?? null });
+}
+
+export async function pickFile(params: {
+  initialPath?: string;
+  filterName?: string;
+  extensions?: string[];
+}): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return window.prompt("请输入文件路径:", params.initialPath || "");
+  }
+  return invoke("pick_file", {
+    initialPath: params.initialPath ?? null,
+    filterName: params.filterName ?? null,
+    extensions: params.extensions ?? null,
+  });
+}
+
 export async function getMcpClientConfig(binaryPath?: string): Promise<string> {
   if (!isTauriRuntime()) {
     return JSON.stringify(

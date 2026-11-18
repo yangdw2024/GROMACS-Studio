@@ -34,6 +34,18 @@ pub fn delete_solvent_molecules_gro(
     delete_count: usize,
     strategy: SolventDeleteStrategy,
 ) -> Result<SolventDeleteResult, CoreError> {
+    if in_gro == out_gro || in_top == out_top {
+        return Err(CoreError::Validation(
+            "SA 输出路径不能与输入路径相同，禁止原地覆盖 GRO/TOP".into(),
+        ));
+    }
+    for existing in [out_gro, out_top] {
+        if existing.exists() {
+            let mut bak = existing.as_os_str().to_os_string();
+            bak.push(".bak");
+            fs::copy(existing, Path::new(&bak))?;
+        }
+    }
     let content = fs::read_to_string(in_gro)?;
     let lines: Vec<&str> = content.lines().collect();
     if lines.len() < 3 {

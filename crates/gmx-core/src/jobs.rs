@@ -42,6 +42,7 @@ pub struct JobSnapshot {
     pub exit_code: Option<i32>,
     pub error: Option<String>,
     pub latest_step: Option<u64>,
+    pub convergence: Option<String>,
     pub log_tail: VecDeque<JobLog>,
     pub report_path: Option<PathBuf>,
     pub report_error: Option<String>,
@@ -143,6 +144,7 @@ impl Jobs {
                 exit_code: None,
                 error: None,
                 latest_step: None,
+                convergence: None,
                 log_tail: VecDeque::new(),
                 report_path: None,
                 report_error: None,
@@ -390,15 +392,44 @@ fn emit_log_line(job: &Mutex<Job>, stream: &'static str, bytes: &[u8]) {
     }
 }
 
+fn parse_gromacs_step(text: &str) -> Option<u64> {
+    let trimmed = text.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("step ") {
+        return rest
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.trim_end_matches([',', ':']).parse().ok());
+    }
+    if let Some(rest) = trimmed.strip_prefix("Step=") {
+        return rest
+            .trim_start()
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.trim_end_matches([',', ':']).parse().ok());
+    }
+    None
+}
+
+fn detect_convergence(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.contains("converged to Fmax") && !trimmed.contains("did not converge") {
+        return Some(format!("converged: {trimmed}"));
+    }
+    if trimmed.contains("did not converge to Fmax")
+        || trimmed.contains("reached the maximum number of steps before the forces")
+    {
+        return Some(format!("not_converged: {trimmed}"));
+    }
+    None
+}
+
 fn push_log(job: &Mutex<Job>, stream: &'static str, text: String) {
     let mut job = job.lock().unwrap();
-    if let Some(step) = text
-        .trim_start()
-        .strip_prefix("step ")
-        .and_then(|line| line.split_whitespace().next())
-        .and_then(|step| step.parse().ok())
-    {
+    if let Some(step) = parse_gromacs_step(&text) {
         job.snapshot.latest_step = Some(step);
+    }
+    if let Some(conv) = detect_convergence(&text) {
+        job.snapshot.convergence = Some(conv);
     }
     job.sequence += 1;
     let sequence = job.sequence;
@@ -462,5 +493,23 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn parses_md_and_em_step_progress_and_convergence() {
+        assert_eq!(parse_gromacs_step("step 20, remaining wall clock time: 0 s"), Some(20));
+        assert_eq!(parse_gromacs_step("step 42"), Some(42));
+        assert_eq!(
+            parse_gromacs_step("Step=   20, Dmax= 2.3e-02 nm, Epot= -1.86637e+04 Fmax= 8.08638e+03, atom= 7"),
+            Some(20)
+        );
+        assert_eq!(parse_gromacs_step("Reading file em.tpr"), None);
+
+        assert!(detect_convergence("Steepest Descents converged to Fmax < 10 in 123 steps")
+            .unwrap()
+            .starts_with("converged:"));
+        assert!(detect_convergence("Steepest Descents did not converge to Fmax < 10 in 21 steps.")
+            .unwrap()
+            .starts_with("not_converged:"));
     }
 }

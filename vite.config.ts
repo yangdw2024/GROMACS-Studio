@@ -9,7 +9,17 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     watch: {
-      ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"],
+      ignored: [
+        "**/src-tauri/**",
+        "**/crates/**",
+        "**/target/**",
+        "**/.git/**",
+        "**/.audit_tmp/**",
+        "**/*.tmp",
+        "**/*.log",
+        "**/demo_run/**",
+        "**/gromacs/**",
+      ],
     },
   },
 }));

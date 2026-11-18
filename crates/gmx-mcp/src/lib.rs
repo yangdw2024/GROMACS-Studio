@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use gmx_core::{
+    jobs::{execution_report, Jobs},
     runner::{
         build_analysis_command, build_full_md_pipeline, convert_ps_to_mmpbsa_frames,
         detect_existing_sa_loops, parse_ndx_groups, CommandSpec, MdPipelineConfig,
     },
-    targets::build_ssh_command,
+    targets::{build_ssh_command, ExecutionTarget},
     validation::{
         extract_grompp_warnings, parse_gro_preview, record_maxwarn_override_manifest,
         validate_gro_structure, validate_maxwarn, validate_md_log, DEFAULT_MAXWARN,
@@ -19,7 +20,30 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default)]
-pub struct GmxMcpServer;
+pub struct GmxMcpServer {
+    jobs: Jobs,
+    job_profile: Option<JobProfile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct JobProfile {
+    work_dir: String,
+    target: ExecutionTarget,
+    report_dir: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SubmitMdrun {
+    #[schemars(description = "A .tpr filename already present in the operator-configured working directory")]
+    pub tpr: String,
+    #[schemars(description = "Required step count override, from 1 to 1000000")]
+    pub steps: u32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct JobId {
+    pub id: String,
+}
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct WorkspaceInspectParams {
@@ -121,7 +145,85 @@ struct WorkspaceSummary {
 #[tool(tool_box)]
 impl GmxMcpServer {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub fn from_environment() -> anyhow::Result<Self> {
+        let job_profile: Option<JobProfile> = match std::env::var_os("GMX_STUDIO_JOB_PROFILE") {
+            Some(path) => Some(serde_json::from_slice(&std::fs::read(path)?)?),
+            None => None,
+        };
+        let jobs = Jobs::with_report_dir(job_profile.as_ref().and_then(|profile| profile.report_dir.clone()))
+            .map_err(anyhow::Error::msg)?;
+        Ok(Self { job_profile, jobs })
+    }
+
+    #[tool(description = "Submit a bounded GROMACS mdrun using a pre-existing TPR and the operator-configured Local or Linux SSH profile. Poll gromacs_job_status and retrieve gromacs_job_report after exit.")]
+    async fn submit_mdrun(
+        &self,
+        #[tool(aggr)] params: SubmitMdrun,
+    ) -> Result<CallToolResult, McpError> {
+        let bad = |message: &str| McpError::invalid_params(message.to_owned(), None);
+        let profile = self.job_profile.as_ref().ok_or_else(|| bad("No GMX_STUDIO_JOB_PROFILE configured by operator"))?;
+        let name = &params.tpr;
+        if name.starts_with(['-', '.']) || !name.ends_with(".tpr") || name.len() > 128
+            || !name.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+        {
+            return Err(bad("Use a simple .tpr filename (ASCII letters, digits, dot, underscore or hyphen)"));
+        }
+        if !(1..=1_000_000).contains(&params.steps) {
+            return Err(bad("steps must be between 1 and 1000000"));
+        }
+        let program = match &profile.target {
+            ExecutionTarget::Local { gmx_path } => {
+                let dir = Path::new(&profile.work_dir).canonicalize()
+                    .map_err(|e| bad(&format!("Workspace: {e}")))?;
+                let input = dir.join(name).canonicalize()
+                    .map_err(|e| bad(&format!("TPR: {e}")))?;
+                if input.parent() != Some(dir.as_path()) || !input.is_file() {
+                    return Err(bad("TPR must be a file in the configured workspace"));
+                }
+                gmx_path
+            }
+            ExecutionTarget::LinuxSsh { remote_gmx_path, .. } => remote_gmx_path,
+            _ => return Err(bad("MCP submissions support Local and direct Linux SSH profiles")),
+        };
+        let prefix = format!("studio-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| bad(&e.to_string()))?.as_nanos());
+        let command = CommandSpec::new(program, vec![
+            "mdrun".into(), "-s".into(), name.clone(), "-deffnm".into(), prefix.clone(),
+            "-nsteps".into(), params.steps.to_string(),
+            "-ntmpi".into(), "1".into(),
+            "-ntomp".into(), "1".into(),
+            "-v".into(),
+        ], &format!("mdrun {name} ({} steps) → {prefix}", params.steps));
+        let id = self.jobs.submit(profile.target.clone(), profile.work_dir.clone(), vec![command])
+            .map_err(|e| bad(&e))?;
+        Ok(CallToolResult::success(vec![Content::json(serde_json::json!({
+            "id": id, "input": name, "output_prefix": prefix, "requested_steps": params.steps
+        }))?]))
+    }
+
+    #[tool(description = "Get actual job state, stage, latest reported GROMACS step, and the last 128 log entries from this MCP session.")]
+    async fn gromacs_job_status(&self, #[tool(aggr)] params: JobId) -> Result<CallToolResult, McpError> {
+        let job = self.jobs.status(&params.id).map_err(|e| McpError::invalid_params(e, None))?;
+        Ok(CallToolResult::success(vec![Content::json(job)?]))
+    }
+
+    #[tool(description = "Cancel a Local job in this MCP session. Remote cancellation is unavailable.")]
+    async fn cancel_gromacs_job(&self, #[tool(aggr)] params: JobId) -> Result<CallToolResult, McpError> {
+        self.jobs.cancel(&params.id).map_err(|e| McpError::invalid_params(e, None))?;
+        Ok(CallToolResult::success(vec![Content::text("Cancellation requested; poll job status.")]))
+    }
+
+    #[tool(description = "Retrieve a completed job's execution evidence for an AI report. Exit status does not certify scientific convergence.")]
+    async fn gromacs_job_report(&self, #[tool(aggr)] params: JobId) -> Result<CallToolResult, McpError> {
+        let job = self.jobs.status(&params.id).map_err(|e| McpError::invalid_params(e, None))?;
+        if job.finished_at.is_none() {
+            return Err(McpError::invalid_params("Job is still active; poll gromacs_job_status", None));
+        }
+        Ok(CallToolResult::success(vec![Content::json(execution_report(&job))?]))
     }
 
     #[tool(

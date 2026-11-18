@@ -119,8 +119,15 @@ pub fn build_ssh_command(
     remote_workdir: &str,
     spec: &CommandSpec,
 ) -> Result<CommandSpec, CoreError> {
-    if host.trim().is_empty() || username.trim().is_empty() {
-        return Err(CoreError::Validation("SSH 主机地址与用户名不能为空".into()));
+    let host = host.trim();
+    let username = username.trim();
+    if host.is_empty() || host.starts_with('-')
+        || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b))
+        || username.is_empty() || username.starts_with('-')
+        || !username.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        || port == 0
+    {
+        return Err(CoreError::Validation("SSH 主机、用户名或端口无效".into()));
     }
     let mut ssh_args = vec![
         "-p".into(),
@@ -129,19 +136,26 @@ pub fn build_ssh_command(
         "BatchMode=yes".into(),
         "-o".into(),
         "ConnectTimeout=10".into(),
+        "-o".into(),
+        "StrictHostKeyChecking=yes".into(),
     ];
     if let Some(key) = identity_file.filter(|k| !k.trim().is_empty()) {
         ssh_args.push("-i".into());
         ssh_args.push(key.trim().to_string());
     }
-    ssh_args.push(format!("{}@{}", username.trim(), host.trim()));
+    ssh_args.push(format!("{username}@{host}"));
 
     let mut remote_parts = Vec::new();
     if let Some(env_s) = remote_env_script.filter(|s| !s.trim().is_empty()) {
         remote_parts.push(format!("source {}", posix_shell_quote(env_s.trim())));
     }
-    if !remote_workdir.trim().is_empty() {
-        remote_parts.push(format!("cd {}", posix_shell_quote(remote_workdir.trim())));
+    let remote_workdir = remote_workdir.trim();
+    if remote_workdir == "~" {
+        remote_parts.push("cd -- \"$HOME\"".into());
+    } else if let Some(relative) = remote_workdir.strip_prefix("~/") {
+        remote_parts.push(format!("cd -- \"$HOME\"/{}", posix_shell_quote(relative)));
+    } else if !remote_workdir.is_empty() {
+        remote_parts.push(format!("cd -- {}", posix_shell_quote(remote_workdir)));
     }
     let mut cmd_tokens = vec![posix_shell_quote(&spec.program)];
     cmd_tokens.extend(spec.args.iter().map(|a| posix_shell_quote(a)));

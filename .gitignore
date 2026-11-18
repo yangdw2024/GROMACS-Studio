@@ -22,6 +22,7 @@ Thumbs.db
 
 # Simulation test run outputs
 demo_run/
+gromacs/
 *.tpr
 *.xtc
 *.trr

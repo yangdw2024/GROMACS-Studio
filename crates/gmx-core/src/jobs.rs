@@ -1,0 +1,466 @@
+use crate::runner::CommandSpec;
+use crate::targets::{build_ssh_command, build_wsl_command, ExecutionTarget};
+use chrono::Utc;
+use serde::Serialize;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::oneshot;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Running,
+    Cancelling,
+    Succeeded,
+    Failed,
+    Cancelled,
+    ConnectionLost,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobLog {
+    pub sequence: u64,
+    pub stream: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobSnapshot {
+    pub id: String,
+    pub status: JobStatus,
+    pub target: &'static str,
+    pub work_dir: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub stage: usize,
+    pub steps: Vec<String>,
+    pub exit_code: Option<i32>,
+    pub error: Option<String>,
+    pub latest_step: Option<u64>,
+    pub log_tail: VecDeque<JobLog>,
+    pub report_path: Option<PathBuf>,
+    pub report_error: Option<String>,
+}
+
+#[derive(Debug)]
+struct Job {
+    snapshot: JobSnapshot,
+    cancel: Option<oneshot::Sender<()>>,
+    sequence: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Jobs {
+    registry: Arc<Mutex<BTreeMap<String, Arc<Mutex<Job>>>>>,
+    report_dir: Option<PathBuf>,
+}
+
+impl Jobs {
+    pub fn with_report_dir(report_dir: Option<PathBuf>) -> Result<Self, String> {
+        let report_dir = report_dir
+            .map(|path| -> Result<PathBuf, String> {
+                let path = path
+                    .canonicalize()
+                    .map_err(|e| format!("Report directory: {e}"))?;
+                if !path.is_dir() {
+                    return Err("Report path must be an existing directory".into());
+                }
+                Ok(path)
+            })
+            .transpose()?;
+        Ok(Self {
+            report_dir,
+            ..Self::default()
+        })
+    }
+
+    pub fn submit(
+        &self,
+        target: ExecutionTarget,
+        work_dir: String,
+        commands: Vec<CommandSpec>,
+    ) -> Result<String, String> {
+        if commands.is_empty() {
+            return Err("No job steps were provided".into());
+        }
+        let (kind, directory, local_dir) = match &target {
+            ExecutionTarget::Local { .. } => {
+                let path = std::path::absolute(&work_dir).map_err(|e| format!("Workspace: {e}"))?;
+                if !path.is_dir() {
+                    return Err("Workspace must be a directory".into());
+                }
+                ("local", work_dir.clone(), Some(path))
+            }
+            ExecutionTarget::Wsl2 { .. } => ("wsl", work_dir.clone(), None),
+            ExecutionTarget::LinuxSsh { remote_workdir, .. } => {
+                ("ssh", remote_workdir.clone(), None)
+            }
+        };
+        if directory.trim().is_empty() {
+            return Err("Select a workspace before submitting a job".into());
+        }
+        let steps = commands
+            .iter()
+            .map(|spec| spec.description.clone())
+            .collect();
+        let prepared: Vec<_> = commands
+            .into_iter()
+            .map(|spec| prepare(&target, &work_dir, spec))
+            .collect::<Result<_, _>>()?;
+        let mut registry = self.registry.lock().unwrap();
+        if registry.values().any(|job| {
+            matches!(
+                job.lock().unwrap().snapshot.status,
+                JobStatus::Running | JobStatus::Cancelling
+            )
+        }) {
+            return Err("A job is already active in this session".into());
+        }
+        while registry.len() >= 32 {
+            registry.pop_first();
+        }
+        let id = format!(
+            "{}-{}",
+            Utc::now().format("%Y%m%dT%H%M%S%.9f"),
+            std::process::id()
+        );
+        let (sender, receiver) = oneshot::channel();
+        let job = Arc::new(Mutex::new(Job {
+            snapshot: JobSnapshot {
+                id: id.clone(),
+                status: JobStatus::Running,
+                target: kind,
+                work_dir: directory,
+                started_at: Utc::now().to_rfc3339(),
+                finished_at: None,
+                stage: 0,
+                steps,
+                exit_code: None,
+                error: None,
+                latest_step: None,
+                log_tail: VecDeque::new(),
+                report_path: None,
+                report_error: None,
+            },
+            cancel: (kind == "local").then_some(sender),
+            sequence: 0,
+        }));
+        registry.insert(id.clone(), job.clone());
+        tokio::spawn(run(
+            job,
+            prepared,
+            local_dir,
+            receiver,
+            kind,
+            self.report_dir.clone(),
+        ));
+        Ok(id)
+    }
+
+    pub fn status(&self, id: &str) -> Result<JobSnapshot, String> {
+        Ok(self.find(id)?.lock().unwrap().snapshot.clone())
+    }
+
+    pub fn cancel(&self, id: &str) -> Result<(), String> {
+        let handle = self.find(id)?;
+        let mut job = handle.lock().unwrap();
+        if job.snapshot.target != "local" {
+            return Err("Remote process cancellation is unavailable for this target".into());
+        }
+        let sender = job.cancel.take().ok_or("Job is no longer cancellable")?;
+        sender.send(()).map_err(|_| "Job has already exited")?;
+        job.snapshot.status = JobStatus::Cancelling;
+        Ok(())
+    }
+
+    fn find(&self, id: &str) -> Result<Arc<Mutex<Job>>, String> {
+        self.registry
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "Unknown job ID".into())
+    }
+}
+
+fn prepare(
+    target: &ExecutionTarget,
+    work_dir: &str,
+    spec: CommandSpec,
+) -> Result<CommandSpec, String> {
+    match target {
+        ExecutionTarget::Local { .. } => Ok(spec),
+        ExecutionTarget::Wsl2 {
+            distro,
+            gromacs_root,
+            env_script,
+        } => build_wsl_command(
+            distro,
+            gromacs_root,
+            env_script.as_deref(),
+            &spec,
+            Some(work_dir),
+        )
+        .map_err(|e| e.to_string()),
+        ExecutionTarget::LinuxSsh {
+            host,
+            port,
+            username,
+            identity_file,
+            remote_env_script,
+            remote_workdir,
+            scheduler,
+            ..
+        } => {
+            if scheduler != "direct" {
+                return Err("Only direct SSH execution is implemented".into());
+            }
+            build_ssh_command(
+                host,
+                *port,
+                username,
+                identity_file.as_deref(),
+                remote_env_script.as_deref(),
+                remote_workdir,
+                &spec,
+            )
+            .map_err(|e| e.to_string())
+        }
+    }
+}
+
+async fn run(
+    job: Arc<Mutex<Job>>,
+    commands: Vec<CommandSpec>,
+    local_dir: Option<PathBuf>,
+    mut cancel: oneshot::Receiver<()>,
+    kind: &str,
+    report_dir: Option<PathBuf>,
+) {
+    let mut result = (JobStatus::Succeeded, Some(0), None);
+    for (index, spec) in commands.into_iter().enumerate() {
+        if kind == "local" && cancel.try_recv().is_ok() {
+            result = (JobStatus::Cancelled, None, None);
+            break;
+        }
+        {
+            let mut state = job.lock().unwrap();
+            state.snapshot.stage = index + 1;
+            state.snapshot.latest_step = None;
+        }
+        push_log(&job, "system", spec.description.clone());
+        let mut command = Command::new(&spec.program);
+        command
+            .args(&spec.args)
+            .stdin(if spec.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(dir) = &local_dir {
+            command.current_dir(dir);
+        }
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                result = (
+                    JobStatus::Failed,
+                    None,
+                    Some(format!("{}: {error}", spec.program)),
+                );
+                break;
+            }
+        };
+        if let (Some(mut stdin), Some(input)) = (child.stdin.take(), spec.stdin) {
+            tokio::spawn(async move {
+                let _ = stdin.write_all(input.as_bytes()).await;
+            });
+        }
+        let stdout = tokio::spawn(read_log(
+            job.clone(),
+            "stdout",
+            child.stdout.take().unwrap(),
+        ));
+        let stderr = tokio::spawn(read_log(
+            job.clone(),
+            "stderr",
+            child.stderr.take().unwrap(),
+        ));
+        result = tokio::select! {
+            biased;
+            _ = &mut cancel, if kind == "local" => match child.kill().await {
+                Ok(()) => (JobStatus::Cancelled, None, None),
+                Err(e) => (JobStatus::Failed, None, Some(format!("Cancellation failed: {e}"))),
+            },
+            exit = child.wait() => match exit {
+                Ok(status) if status.success() => (JobStatus::Succeeded, status.code(), None),
+                Ok(status) if kind == "ssh" && status.code() == Some(255) => (
+                    JobStatus::ConnectionLost, status.code(),
+                    Some("SSH exited with code 255. Verify the job on the remote host.".into()),
+                ),
+                Ok(status) => (JobStatus::Failed, status.code(), Some(format!("{}: {status}", spec.description))),
+                Err(e) => (JobStatus::Failed, None, Some(e.to_string())),
+            },
+        };
+        for mut reader in [stdout, stderr] {
+            if tokio::time::timeout(Duration::from_secs(1), &mut reader)
+                .await
+                .is_err()
+            {
+                reader.abort();
+                push_log(
+                    &job,
+                    "system",
+                    "Log pipe remained open after process exit".into(),
+                );
+            }
+        }
+        if result.0 != JobStatus::Succeeded {
+            break;
+        }
+    }
+    let mut job = job.lock().unwrap();
+    job.snapshot.status = result.0;
+    job.snapshot.exit_code = result.1;
+    job.snapshot.error = result.2;
+    job.snapshot.finished_at = Some(Utc::now().to_rfc3339());
+    job.cancel = None;
+    if let Some(dir) = report_dir {
+        let path = dir.join(format!("{}.json", job.snapshot.id));
+        job.snapshot.report_path = Some(path.clone());
+        if let Err(error) = write_report(&job.snapshot, &path) {
+            job.snapshot.report_path = None;
+            job.snapshot.report_error = Some(error.to_string());
+        }
+    }
+}
+
+pub fn execution_report(job: &JobSnapshot) -> serde_json::Value {
+    serde_json::json!({
+        "execution": job,
+        "scientific_validation": "not_performed",
+        "log_scope": "bounded stdout/stderr tail; inspect the GROMACS output files for scientific analysis"
+    })
+}
+
+fn write_report(job: &JobSnapshot, path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let bytes = serde_json::to_vec_pretty(&execution_report(job))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(&bytes)?;
+    file.sync_all()
+}
+
+async fn read_log(job: Arc<Mutex<Job>>, stream: &'static str, pipe: impl AsyncRead + Unpin) {
+    let mut reader = BufReader::new(pipe);
+    let mut bytes = Vec::new();
+    while let Ok(chunk) = reader.fill_buf().await {
+        if chunk.is_empty() {
+            break;
+        }
+        let delimiter = chunk.iter().position(|byte| matches!(byte, b'\r' | b'\n'));
+        let end = delimiter.unwrap_or(chunk.len());
+        bytes.extend_from_slice(&chunk[..end.min(4096 - bytes.len())]);
+        reader.consume(end + usize::from(delimiter.is_some()));
+        if delimiter.is_some() {
+            emit_log_line(&job, stream, &bytes);
+            bytes.clear();
+        }
+    }
+    emit_log_line(&job, stream, &bytes);
+}
+
+fn emit_log_line(job: &Mutex<Job>, stream: &'static str, bytes: &[u8]) {
+    let line = String::from_utf8_lossy(bytes);
+    if !line.trim().is_empty() {
+        push_log(job, stream, line.into_owned());
+    }
+}
+
+fn push_log(job: &Mutex<Job>, stream: &'static str, text: String) {
+    let mut job = job.lock().unwrap();
+    if let Some(step) = text
+        .trim_start()
+        .strip_prefix("step ")
+        .and_then(|line| line.split_whitespace().next())
+        .and_then(|step| step.parse().ok())
+    {
+        job.snapshot.latest_step = Some(step);
+    }
+    job.sequence += 1;
+    let sequence = job.sequence;
+    let tail = &mut job.snapshot.log_tail;
+    if tail.len() == 128 {
+        tail.pop_front();
+    }
+    tail.push_back(JobLog {
+        sequence,
+        stream,
+        text,
+    });
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancellation_stops_pipeline_and_preserves_live_output() {
+        let jobs = Jobs::default();
+        let cmd = CommandSpec::new(
+            "powershell.exe",
+            vec![
+                "-NoProfile".into(),
+                "-Command".into(),
+                "[Console]::Error.Write('step 42' + [char]13); Start-Sleep -Seconds 25".into(),
+            ],
+            "long step",
+        );
+        let next = CommandSpec::new(
+            "powershell.exe",
+            vec!["-NoProfile".into()],
+            "must not start",
+        );
+        let dir = std::env::current_dir().unwrap().display().to_string();
+        let id = jobs
+            .submit(
+                ExecutionTarget::default(),
+                dir.clone(),
+                vec![cmd.clone(), next],
+            )
+            .unwrap();
+        assert!(jobs
+            .submit(ExecutionTarget::default(), dir, vec![cmd])
+            .is_err());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while jobs.status(&id).unwrap().latest_step != Some(42) {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            jobs.cancel(&id).unwrap();
+            loop {
+                let snapshot = jobs.status(&id).unwrap();
+                if snapshot.finished_at.is_some() {
+                    assert_eq!(snapshot.status, JobStatus::Cancelled);
+                    assert_eq!(snapshot.stage, 1);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

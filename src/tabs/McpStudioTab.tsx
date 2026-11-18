@@ -8,6 +8,10 @@ interface McpStudioTabProps {
 }
 
 const MCP_TOOLS = [
+  { name: "submit_mdrun", desc: "在已配置的本地或 Linux SSH 工作目录启动 GROMACS" },
+  { name: "gromacs_job_status", desc: "查询阶段、最新进度步和日志" },
+  { name: "cancel_gromacs_job", desc: "停止当前 MCP 会话提交的本地进程" },
+  { name: "gromacs_job_report", desc: "读取结束时间、退出码和日志证据" },
   { name: "inspect_workspace", desc: "扫描 .gro/.top/.mdp/.ndx/.log 文件并检测 SA 断点循环" },
   { name: "validate_structure_and_log", desc: "物理校验 .gro 盒子与 md.log (含 NPT 压强波动豁免)" },
   { name: "build_md_pipeline_dry_run", desc: "生成全流程 Dry-Run 命令并强制 -maxwarn 校验" },
@@ -15,7 +19,7 @@ const MCP_TOOLS = [
   { name: "parse_ndx_and_convert_mmpbsa", desc: "解析 .ndx 索引分组并换算 ps -> 1-based MMPBSA 帧" },
   { name: "preview_gro_structure", desc: "提取原子坐标与盒子矢量供 AI 或 WebGPU 视口检查" },
   { name: "build_remote_ssh_command", desc: "生成 POSIX 安全转义的 Linux HPC SSH 远程执行命令" },
-  { name: "build_analysis_tool_command", desc: "构建 19 项 GROMACS 轨迹分析工具命令行" },
+  { name: "build_analysis_tool_command", desc: "为支持的 GROMACS 分析工具生成命令" },
 ];
 
 export const McpStudioTab: React.FC<McpStudioTabProps> = ({ lang }) => {
@@ -44,10 +48,12 @@ export const McpStudioTab: React.FC<McpStudioTabProps> = ({ lang }) => {
                 : "AI Agent MCP Studio (Rust rmcp SDK · stdio transport)"}
             </span>
           </div>
-          <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[10px]">
-            8 Tools Ready
-          </span>
         </div>
+        <p className="text-slate-400">
+          {lang === "zh"
+            ? "提交计算前，请在 MCP 客户端设置 GMX_STUDIO_JOB_PROFILE。作业由启动该服务的 MCP 会话管理。"
+            : "Set GMX_STUDIO_JOB_PROFILE in the MCP client before submitting. The MCP session manages its own jobs."}
+        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {MCP_TOOLS.map((t) => (

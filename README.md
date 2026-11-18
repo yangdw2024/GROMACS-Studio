@@ -3,23 +3,25 @@
 > **Next-Generation Molecular Dynamics Workbench & AI Agent MCP Infrastructure**  
 > Built with **Rust + Tauri 2 + React 19 + TypeScript + WebGPU (WGSL)**.
 
+Current maturity and setup for real jobs are documented in [Job execution and MCP setup](docs/development/2026-11-18/JOBS.md). Migration from the PyQt5 baseline is in progress.
+
 ---
 
 ## 🌟 Overview & Key Innovations
 
-GROMACS Studio is a ground-up reimagination of molecular dynamics simulation software for desktop and HPC environments. It completely modernizes the archived PyQt5 project (`v4.4.0-pyqt5-archive`), retaining **100% of all scientific features** while delivering industry-leading UI/UX, robust concurrency, GPU acceleration, and AI Agent integration.
+GROMACS Studio is the successor to the archived PyQt5 workbench. The rewrite currently includes a desktop job runner and an MCP interface for submitting and monitoring GROMACS jobs from a prepared TPR.
 
 ### Core Architectural Highlights
 
 1. **Rust Core Architecture (`crates/gmx-core`)**:
    - Zero-overhead, type-safe simulation primitives for MDP generation, GROMACS pipeline orchestrations, and MMPBSA calculations.
-   - **Strict Scientific Safety Policy**: Enforces `-maxwarn 0` by default. When an override is requested (capped strictly at $\le 10$, with $\le 5$ for Solvent Annealing), the researcher is prompted for a scientific justification, and every override is cryptographically and contextually logged into `simulation_manifest.json`.
+   - The pipeline builder defaults to `-maxwarn 0`. The desktop override form records the submitted reason in `simulation_manifest.json`.
    - **Spatial Z-Coordinate vs. GRO Record Order Disambiguation**: The Solvent Annealing (SA) evaporation engine strictly distinguishes real 3D spatial coordinates (`z_top`, `z_bottom`) from arbitrary `.gro` line orders (`top`, `bottom`), preventing methodology pitfalls in film formation.
    - **Physical Simulation Convergence Auditing**: Validates `.gro` geometry and `md.log` energy/LINCS status with explicit domain rules (e.g. pressure fluctuation standard deviation exemptions for NPT steps).
 
 2. **Official Model Context Protocol (MCP) Server (`crates/gmx-mcp`)**:
    - Implements the Model Context Protocol using the official Rust `rmcp` SDK.
-   - Exposes 8 specialized tools to AI Agents (Antigravity, Claude Desktop, Cursor, Goose, etc.) over high-performance `stdio` and streamable interfaces:
+   - Exposes tools over `stdio`, including `submit_mdrun`, `gromacs_job_status`, `cancel_gromacs_job` and `gromacs_job_report`, plus the following planning and analysis helpers:
      - `inspect_workspace`: Scans workspaces and detects existing SA film loops.
      - `validate_structure_and_log`: Checks coordinate sanity and LINCS convergence.
      - `build_md_pipeline_dry_run`: Generates safe, non-executing GROMACS pipeline commands.

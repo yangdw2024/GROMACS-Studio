@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+
 import {
   Activity,
   Bot,
@@ -46,7 +46,10 @@ import {
   parseGroPreview,
   pickFolder,
   recordMaxwarnOverride,
-  runCommandTarget,
+  submitJob,
+  getJobStatus,
+  cancelJob,
+  type JobSnapshot,
 } from "./services/tauriBridge";
 import { MoleculeViewport } from "./components/MoleculeViewport";
 import { ServerChannelModal } from "./components/ServerChannelModal";
@@ -84,7 +87,10 @@ export const App: React.FC = () => {
   const [zSliceRatio, setZSliceRatio] = useState(0.65);
   const [target, setTarget] = useState<ExecutionTarget>({ type: "Local" });
   const [dryRunCommands, setDryRunCommands] = useState<CommandSpec[]>([]);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [job, setJob] = useState<JobSnapshot | null>(null);
   const [isRunning, setIsRunning] = useState(false);
+  const submitting = useRef(false);
 
   // 1. 滑动窗口尺寸与折叠状态 (Draggable Resizable Splitter State)
   const [sidebarWidth, setSidebarWidth] = useState(210);
@@ -207,70 +213,71 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Tauri 实时事件
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const unlistenLog = listen<{ job_id: string; stream: string; line: string }>(
-      "job:log",
-      (event) => {
-        appendLog(
-          event.payload.stream === "stderr" ? "stderr" : "stdout",
-          `[${event.payload.job_id}] ${event.payload.line}`
-        );
+    if (!jobId) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let sequence = 0;
+    let pollingError = false;
+
+    const poll = async () => {
+      try {
+        const status = await getJobStatus(jobId);
+        if (disposed) return;
+        setJob(status);
+        pollingError = false;
+        for (const line of status.log_tail) {
+          if (line.sequence > sequence) appendLog(line.stream, line.text);
+        }
+        sequence = status.log_tail.at(-1)?.sequence ?? sequence;
+        if (status.finished_at) {
+          submitting.current = false;
+          setIsRunning(false);
+          appendLog(status.error ? "stderr" : "system", status.error ?? `作业状态：${status.status}`);
+          return;
+        }
+      } catch (error) {
+        if (disposed) return;
+        if (!pollingError) appendLog("stderr", `暂时无法查询作业：${error}`);
+        pollingError = true;
       }
-    );
-    const unlistenStatus = listen<{
-      job_id: string;
-      status: string;
-      exit_code: number | null;
-    }>("job:status", (event) => {
-      appendLog(
-        "system",
-        `进程 ${event.payload.job_id} -> ${event.payload.status} (exit=${event.payload.exit_code ?? "-"})`
-      );
-      if (event.payload.status !== "RUNNING") {
-        setIsRunning(false);
-      }
-    });
-    return () => {
-      unlistenLog.then((fn) => fn());
-      unlistenStatus.then((fn) => fn());
+      timer = setTimeout(poll, 650);
     };
-  }, [appendLog]);
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [jobId, appendLog]);
 
   const handlePickDirectory = async () => {
     const chosen = await pickFolder(workDir);
     if (chosen) {
       setWorkDir(chosen);
+      setDryRunCommands([]);
       appendLog("system", `工作目录切换为: ${chosen}`);
     }
   };
 
   const executeCommands = async (cmds: CommandSpec[]) => {
-    setDryRunCommands(cmds);
-    setIsRunning(true);
-    for (let i = 0; i < cmds.length; i++) {
-      const cmd = cmds[i];
-      appendLog("system", `▶ [${i + 1}/${cmds.length}] ${cmd.description}: ${cmd.program} ${cmd.args.join(" ")}`);
-      try {
-        const code = await runCommandTarget({
-          jobId: `step-${i + 1}`,
-          target,
-          workDir,
-          spec: cmd,
-        });
-        if (code !== 0) {
-          appendLog("stderr", `命令异常退出 (退出码 ${code})，已终止后续流水线。`);
-          setIsRunning(false);
-          break;
-        }
-      } catch (err) {
-        appendLog("stderr", `执行错误: ${err}`);
-        setIsRunning(false);
-        break;
-      }
+    if (submitting.current) {
+      appendLog("stderr", "当前已有作业运行");
+      return;
     }
-    setIsRunning(false);
+    submitting.current = true;
+    setIsRunning(true);
+    try {
+      const id = await submitJob(target, workDir, cmds);
+      setJob(null);
+      setJobId(id);
+      setTerminalCollapsed(false);
+      setTerminalTab("live");
+      appendLog("system", `已提交作业 ${id}`);
+    } catch (error) {
+      submitting.current = false;
+      setIsRunning(false);
+      appendLog("stderr", `提交失败：${error}`);
+    }
   };
 
   const loadSpecificGro = async (path: string) => {
@@ -340,7 +347,7 @@ export const App: React.FC = () => {
           </span>
           <input
             value={workDir}
-            onChange={(e) => setWorkDir(e.target.value)}
+            onChange={(e) => { setWorkDir(e.target.value); setDryRunCommands([]); }}
             className="flex-1 bg-transparent font-mono text-[11px] text-slate-200 focus:outline-none truncate"
             placeholder="请选择或输入模拟工作目录路径..."
           />
@@ -364,16 +371,25 @@ export const App: React.FC = () => {
           {/* Quick Run / Stop */}
           {isRunning ? (
             <button
-              onClick={() => appendLog("system", "用户请求中断当前执行任务")}
+              disabled={!job || job.target !== "local" || job.status !== "running"}
+              title={job && job.target !== "local" ? "此通道未接入远程取消" : "停止当前进程"}
+              onClick={() => {
+                if (jobId) void cancelJob(jobId).catch((err) => appendLog("stderr", String(err)));
+              }}
               className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-slate-100 text-xs font-semibold flex items-center gap-1.5 shadow"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
-              <span>停止</span>
+              <span>{job?.target === "ssh" || job?.target === "wsl" ? "远程作业运行中" : "停止"}</span>
             </button>
           ) : (
             <button
               onClick={() => {
-                if (dryRunCommands.length > 0) {
+                if (dryRunCommands.length > 0 && isTauriRuntime()) {
+                  if (dryRunCommands.some((cmd) => cmd.args.includes("-maxwarn") &&
+                    cmd.args[cmd.args.indexOf("-maxwarn") + 1] !== "0")) {
+                    appendLog("stderr", "包含警告放行的方案请从 Part 1 提交，以记录放行理由");
+                    return;
+                  }
                   executeCommands(dryRunCommands);
                 } else {
                   appendLog("system", "点击 Part 1 中的 Dry-Run 即可编排任务执行");
@@ -382,7 +398,7 @@ export const App: React.FC = () => {
               className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 shadow"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>一键运行</span>
+              <span>运行预览方案</span>
             </button>
           )}
 
@@ -426,15 +442,8 @@ export const App: React.FC = () => {
       {/* Hardware / Engine Status Capsule Sub-header */}
       <div className="h-7 shrink-0 bg-slate-900 border-b border-slate-800 px-4 flex items-center justify-between text-[11px] font-mono text-slate-400">
         <div className="flex items-center gap-4">
-          <span className="text-slate-300 flex items-center gap-1">
-            <Cpu className="w-3 h-3 text-sky-400" />
-            引擎: GMX 2026.3 · AVX512
-          </span>
-          <span className="text-emerald-400">GPU: CUDA 加速 (RTX 5000)</span>
-          <span className="hidden md:inline">OpenMP 线程: 16</span>
-          <span className="hidden lg:inline text-sky-300">
-            安全策略: -maxwarn 0 强制护栏
-          </span>
+          <span>{isTauriRuntime() ? targetBadge : "浏览器演示 · 计算请使用桌面端"}</span>
+          {job && <span>{job.status} · 阶段 {job.stage}/{job.steps.length}{job.latest_step === null ? "" : ` · step ${job.latest_step}`}</span>}
         </div>
         <div className="flex items-center gap-2">
           {/* Pane Collapse Toggles */}
@@ -704,11 +713,9 @@ export const App: React.FC = () => {
 
                 {terminalTab === "diagnostics" && (
                   <div className="space-y-1 text-slate-300 p-1">
-                    <div>[硬件诊断] 当前系统检测到 16 线程 CPU 并行能力</div>
-                    <div>[显卡驱动] CUDA Toolkit 与 NVIDIA GPU 处于就绪状态 (RTX 5000)</div>
-                    <div>[环境路径] GROMACS 根目录: D:\YDW\Trae Gromacs\gromacs\gromacs-2026.3-AVX512-CUDA-PLUMED</div>
-                    <div>[WSL2 通道] 默认 Linux 发行版: Ubuntu (可用)</div>
-                    <div>[MCP 协议] rmcp stdio JSON-RPC 服务活跃</div>
+                    <div>当前通道：{targetBadge}</div>
+                    <div>工作目录：{job?.work_dir ?? workDir}</div>
+                    <div>{job ? `作业 ${job.id} · ${job.status} · 退出码 ${job.exit_code ?? "—"}` : "暂无作业记录"}</div>
                   </div>
                 )}
 
@@ -720,7 +727,7 @@ export const App: React.FC = () => {
                     <div>• 默认执行状态: 0 告警容忍 (严格学术防线)</div>
                     <div>• 记录位置: {workDir}/simulation_manifest.json</div>
                     <div className="text-slate-400 text-[10px]">
-                      所有人工确认放行阈值、放行理由及被放行的警告原文均已持久化存档。
+                      此面板显示清单路径。放行理由可在清单文件内查看。
                     </div>
                   </div>
                 )}

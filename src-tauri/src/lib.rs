@@ -10,7 +10,7 @@ use gmx_core::{
     },
     sa::{delete_solvent_molecules_gro, SolventDeleteResult, SolventDeleteStrategy},
     targets::{
-        build_slurm_sbatch_script, build_ssh_command, build_wsl_command, ExecutionTarget,
+        build_slurm_sbatch_script, build_ssh_command, ExecutionTarget,
         SlurmJobConfig,
     },
     validation::{
@@ -20,8 +20,8 @@ use gmx_core::{
     xvg::{parse_xvg_file, XvgData},
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+
 use tokio::process::Command;
 
 #[derive(Debug, Serialize)]
@@ -266,19 +266,21 @@ async fn test_ssh_connection_cmd(
     port: u16,
     username: String,
     identity_file: Option<String>,
+    remote_env_script: Option<String>,
+    remote_workdir: String,
 ) -> Result<String, String> {
     let probe = CommandSpec::new(
-        "echo",
-        vec!["GMX_SSH_OK".into()],
-        "SSH Connectivity Probe",
+        "gmx",
+        vec!["--version".into()],
+        "Remote GROMACS environment probe",
     );
     let spec = build_ssh_command(
         &host,
         port,
         &username,
         identity_file.as_deref(),
-        None,
-        "~",
+        remote_env_script.as_deref(),
+        &remote_workdir,
         &probe,
     )
     .map_err(|e| e.to_string())?;
@@ -291,11 +293,17 @@ async fn test_ssh_connection_cmd(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    let output = cmd.output().await.map_err(|e| format!("无法启动 ssh: {e}"))?;
+    cmd.kill_on_drop(true).stdin(Stdio::null());
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
+        .await.map_err(|_| "远程 GROMACS 探测超时".to_string())?
+        .map_err(|e| format!("无法启动 ssh: {e}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if output.status.success() && stdout.contains("GMX_SSH_OK") {
-        Ok(format!("SSH 连接成功 ({username}@{host}:{port})"))
+    if output.status.success() {
+        let version = stdout.lines().find(|line| line.contains("GROMACS version"))
+            .or_else(|| stderr.lines().find(|line| line.contains("GROMACS version")))
+            .ok_or("远程命令未返回可识别的 GROMACS 版本")?;
+        Ok(format!("{username}@{host}:{port} · {}", version.trim()))
     } else {
         Err(format!(
             "SSH 连接失败 (code={:?}): {}",
@@ -306,145 +314,29 @@ async fn test_ssh_connection_cmd(
 }
 
 #[tauri::command]
-async fn run_command_target_cmd(
-    app: AppHandle,
-    job_id: String,
+async fn submit_job(
+    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
     target: ExecutionTarget,
     work_dir: String,
-    spec: CommandSpec,
-) -> Result<i32, String> {
-    let final_spec = match &target {
-        ExecutionTarget::Local { .. } => spec,
-        ExecutionTarget::Wsl2 {
-            distro,
-            gromacs_root,
-            env_script,
-        } => build_wsl_command(
-            distro,
-            gromacs_root,
-            env_script.as_deref(),
-            &spec,
-            Some(&work_dir),
-        )
-        .map_err(|e| e.to_string())?,
-        ExecutionTarget::LinuxSsh {
-            host,
-            port,
-            username,
-            identity_file,
-            remote_env_script,
-            remote_workdir,
-            ..
-        } => build_ssh_command(
-            host,
-            *port,
-            username,
-            identity_file.as_deref(),
-            remote_env_script.as_deref(),
-            remote_workdir,
-            &spec,
-        )
-        .map_err(|e| e.to_string())?,
-    };
+    specs: Vec<CommandSpec>,
+) -> Result<String, String> {
+    jobs.submit(target, work_dir, specs)
+}
 
-    let _ = app.emit(
-        "job:status",
-        JobStatusEvent {
-            job_id: job_id.clone(),
-            status: "RUNNING".into(),
-            exit_code: None,
-            warnings: vec![],
-        },
-    );
+#[tauri::command]
+fn job_status(
+    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
+    id: String,
+) -> Result<gmx_core::jobs::JobSnapshot, String> {
+    jobs.status(&id)
+}
 
-    let mut cmd = Command::new(&final_spec.program);
-    cmd.args(&final_spec.args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    if matches!(target, ExecutionTarget::Local { .. }) && !work_dir.trim().is_empty() {
-        cmd.current_dir(&work_dir);
-    }
-    if final_spec.stdin.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
-
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("启动进程 {} 失败: {e}", final_spec.program))?;
-
-    if let (Some(stdin_txt), Some(mut stdin_pipe)) = (final_spec.stdin.clone(), child.stdin.take()) {
-        tokio::spawn(async move {
-            let _ = stdin_pipe.write_all(stdin_txt.as_bytes()).await;
-            let _ = stdin_pipe.shutdown().await;
-        });
-    }
-
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let app_out = app.clone();
-    let job_out = job_id.clone();
-    let out_task = tokio::spawn(async move {
-        if let Some(out) = stdout_pipe {
-            let mut reader = BufReader::new(out).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let _ = app_out.emit(
-                    "job:log",
-                    JobLogEvent {
-                        job_id: job_out.clone(),
-                        stream: "stdout".into(),
-                        line,
-                    },
-                );
-            }
-        }
-    });
-
-    let app_err = app.clone();
-    let job_err = job_id.clone();
-    let err_task = tokio::spawn(async move {
-        let mut collected = String::new();
-        if let Some(err) = stderr_pipe {
-            let mut reader = BufReader::new(err).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                collected.push_str(&line);
-                collected.push('\n');
-                let _ = app_err.emit(
-                    "job:log",
-                    JobLogEvent {
-                        job_id: job_err.clone(),
-                        stream: "stderr".into(),
-                        line,
-                    },
-                );
-            }
-        }
-        collected
-    });
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("等待进程结束失败: {e}"))?;
-    let _ = out_task.await;
-    let stderr_all = err_task.await.unwrap_or_default();
-    let warnings = extract_grompp_warnings(&stderr_all);
-    let code = status.code().unwrap_or(-1);
-
-    let _ = app.emit(
-        "job:status",
-        JobStatusEvent {
-            job_id,
-            status: if status.success() { "SUCCESS".into() } else { "FAILED".into() },
-            exit_code: Some(code),
-            warnings,
-        },
-    );
-
-    Ok(code)
+#[tauri::command]
+fn cancel_job(
+    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
+    id: String,
+) -> Result<(), String> {
+    jobs.cancel(&id)
 }
 
 #[tauri::command]
@@ -498,7 +390,7 @@ async fn pick_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    tauri::Builder::default().manage(gmx_core::jobs::Jobs::default())
         .invoke_handler(tauri::generate_handler![
             inspect_workspace,
             parse_gro_preview_cmd,
@@ -515,7 +407,9 @@ pub fn run() {
             record_maxwarn_override_cmd,
             build_slurm_script_cmd,
             test_ssh_connection_cmd,
-            run_command_target_cmd,
+            submit_job,
+            job_status,
+            cancel_job,
             get_mcp_client_config_cmd,
             pick_folder,
             pick_file,

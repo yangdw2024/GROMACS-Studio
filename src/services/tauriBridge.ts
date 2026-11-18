@@ -226,23 +226,51 @@ export async function testSshConnection(params: {
   port: number;
   username: string;
   identityFile: string | null;
+  remoteEnvScript: string | null;
+  remoteWorkdir: string;
 }): Promise<string> {
   if (!isTauriRuntime()) {
-    return `模拟模式：SSH 目标 ${params.username}@${params.host}:${params.port} 配置校验通过`;
+    throw new Error("请在桌面端测试 SSH");
   }
   return invoke("test_ssh_connection_cmd", params);
 }
 
-export async function runCommandTarget(params: {
-  jobId: string;
-  target: ExecutionTarget;
-  workDir: string;
-  spec: CommandSpec;
-}): Promise<number> {
-  if (!isTauriRuntime()) {
-    return 0;
-  }
-  return invoke("run_command_target_cmd", params);
+export interface JobSnapshot {
+  id: string;
+  status: "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "connection_lost";
+  target: "local" | "wsl" | "ssh";
+  work_dir: string;
+  stage: number;
+  steps: string[];
+  latest_step: number | null;
+  exit_code: number | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  log_tail: Array<{ sequence: number; stream: "stdout" | "stderr" | "system"; text: string }>;
+}
+
+export async function submitJob(target: ExecutionTarget, workDir: string, specs: CommandSpec[]): Promise<string> {
+  if (!isTauriRuntime()) throw new Error("请在 GROMACS Studio 桌面端执行作业");
+  const wireTarget = target.type === "Local"
+    ? { kind: "local", gmx_path: "gmx" }
+    : target.type === "Wsl2"
+      ? { kind: "wsl2", distro: target.distro, gromacs_root: target.gromacs_root, env_script: target.env_script }
+      : {
+          kind: "linux_ssh", id: target.host, label: target.host, host: target.host,
+          port: target.port, username: target.username, identity_file: target.identity_file,
+          remote_env_script: target.remote_env_script, remote_workdir: target.remote_workdir,
+          remote_gmx_path: "gmx", scheduler: "direct",
+        };
+  return invoke("submit_job", { target: wireTarget, workDir, specs });
+}
+
+export function getJobStatus(id: string): Promise<JobSnapshot> {
+  return invoke("job_status", { id });
+}
+
+export function cancelJob(id: string): Promise<void> {
+  return invoke("cancel_job", { id });
 }
 
 export async function pickFolder(initialPath?: string): Promise<string | null> {

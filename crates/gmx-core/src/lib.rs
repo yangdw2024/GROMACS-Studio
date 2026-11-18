@@ -1,4 +1,5 @@
 pub mod mdp;
+pub mod jobs;
 pub mod mmpbsa;
 pub mod runner;
 pub mod sa;

@@ -51,6 +51,7 @@ export const ServerChannelModal: React.FC<ServerChannelModalProps> = ({
   );
   const [probeMsg, setProbeMsg] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  const [probeFailed, setProbeFailed] = useState(false);
 
   if (!open) return null;
 
@@ -215,6 +216,7 @@ export const ServerChannelModal: React.FC<ServerChannelModalProps> = ({
                   disabled={probing}
                   onClick={async () => {
                     setProbing(true);
+                     setProbeFailed(false);
                     setProbeMsg(null);
                     try {
                       const res = await testSshConnection({
@@ -222,9 +224,12 @@ export const ServerChannelModal: React.FC<ServerChannelModalProps> = ({
                         port,
                         username,
                         identityFile: identityFile.trim() || null,
+                         remoteEnvScript: remoteEnv.trim() || null,
+                         remoteWorkdir: remoteWorkdir.trim(),
                       });
                       setProbeMsg(res);
                     } catch (err) {
+                       setProbeFailed(true);
                       setProbeMsg(String(err));
                     } finally {
                       setProbing(false);
@@ -241,8 +246,8 @@ export const ServerChannelModal: React.FC<ServerChannelModalProps> = ({
                     : "Test SSH Connection"}
                 </button>
                 {probeMsg && (
-                  <span className="flex items-center gap-1 text-[11px] text-emerald-300">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                   <span className={`flex items-center gap-1 text-[11px] ${probeFailed ? "text-rose-300" : "text-emerald-300"}`}>
+                     {!probeFailed && <CheckCircle2 className="w-3.5 h-3.5" />}
                     {probeMsg}
                   </span>
                 )}

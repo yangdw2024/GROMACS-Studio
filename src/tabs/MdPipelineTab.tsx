@@ -862,13 +862,11 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
               执行单轮 SA 溶剂移除并同步拓扑
             </button>
             <button
-              onClick={() => {
-                onLog("system", `启动批量 SA 蒸发成膜循环 (共 ${saTotalLoops} 轮，每轮删除 ${saDeleteCount} 分子)`);
-              }}
-              className="flex-1 py-2 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold flex items-center justify-center gap-1.5"
+              disabled
+              className="flex-1 py-2 px-3 rounded-lg bg-slate-800 text-slate-400 font-semibold flex items-center justify-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5" />
-              启动全自动 SA 蒸发成膜流程
+              连续 SA 流程待迁移
             </button>
           </div>
         </div>
@@ -984,13 +982,11 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
               生成 anneal.mdp 模板
             </button>
             <button
-              onClick={() => {
-                onLog("system", "启动退火模拟步骤: grompp -f anneal.mdp -c npt.gro");
-              }}
-              className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold flex items-center gap-1.5"
+              disabled
+              className="px-4 py-1.5 rounded-lg bg-slate-800 text-slate-400 font-semibold flex items-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5" />
-              运行退火模拟
+              退火运行待迁移
             </button>
           </div>
 

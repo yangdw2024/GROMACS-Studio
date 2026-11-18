@@ -13,7 +13,7 @@ async fn main() -> Result<()> {
         .with_ansi(false)
         .init();
 
-    let service = GmxMcpServer::new().serve(stdio()).await?;
+    let service = GmxMcpServer::from_environment()?.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

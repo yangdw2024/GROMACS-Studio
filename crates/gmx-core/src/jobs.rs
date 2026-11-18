@@ -1,9 +1,10 @@
 use crate::runner::CommandSpec;
 use crate::targets::{build_ssh_command, build_wsl_command, ExecutionTarget};
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
     Running,
@@ -22,18 +23,18 @@ pub enum JobStatus {
     ConnectionLost,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobLog {
     pub sequence: u64,
-    pub stream: &'static str,
+    pub stream: String,
     pub text: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobSnapshot {
     pub id: String,
     pub status: JobStatus,
-    pub target: &'static str,
+    pub target: String,
     pub work_dir: String,
     pub started_at: String,
     pub finished_at: Option<String>,
@@ -53,12 +54,14 @@ struct Job {
     snapshot: JobSnapshot,
     cancel: Option<oneshot::Sender<()>>,
     sequence: u64,
+    state_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Jobs {
     registry: Arc<Mutex<BTreeMap<String, Arc<Mutex<Job>>>>>,
     report_dir: Option<PathBuf>,
+    state_dir: Option<PathBuf>,
 }
 
 impl Jobs {
@@ -74,10 +77,24 @@ impl Jobs {
                 Ok(path)
             })
             .transpose()?;
+        let state_dir = report_dir.clone();
         Ok(Self {
             report_dir,
+            state_dir,
             ..Self::default()
         })
+    }
+
+    pub fn with_dirs(
+        report_dir: Option<PathBuf>,
+        state_dir: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let mut jobs = Self::with_report_dir(report_dir)?;
+        if let Some(dir) = state_dir {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("State directory: {e}"))?;
+            jobs.state_dir = Some(dir);
+        }
+        Ok(jobs)
     }
 
     pub fn submit(
@@ -135,7 +152,7 @@ impl Jobs {
             snapshot: JobSnapshot {
                 id: id.clone(),
                 status: JobStatus::Running,
-                target: kind,
+                target: kind.into(),
                 work_dir: directory,
                 started_at: Utc::now().to_rfc3339(),
                 finished_at: None,
@@ -151,7 +168,11 @@ impl Jobs {
             },
             cancel: (kind == "local").then_some(sender),
             sequence: 0,
+            state_dir: self.state_dir.clone(),
         }));
+        if let Some(ref dir) = self.state_dir {
+            persist_snapshot(dir, &job.lock().unwrap().snapshot);
+        }
         registry.insert(id.clone(), job.clone());
         tokio::spawn(run(
             job,
@@ -165,7 +186,62 @@ impl Jobs {
     }
 
     pub fn status(&self, id: &str) -> Result<JobSnapshot, String> {
-        Ok(self.find(id)?.lock().unwrap().snapshot.clone())
+        if let Ok(handle) = self.find(id) {
+            return Ok(handle.lock().unwrap().snapshot.clone());
+        }
+        if let Some(ref dir) = self.state_dir {
+            if let Some(snapshot) = load_snapshot_from_disk(dir, id) {
+                return Ok(snapshot);
+            }
+        }
+        Err("Unknown job ID".into())
+    }
+
+    pub fn list(&self) -> Vec<JobSnapshot> {
+        let mut map: BTreeMap<String, JobSnapshot> = BTreeMap::new();
+        if let Some(ref dir) = self.state_dir {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        if let Some(id) = entry.file_name().to_str() {
+                            if let Some(snap) = load_snapshot_from_disk(dir, id) {
+                                map.insert(id.to_string(), snap);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let registry = self.registry.lock().unwrap();
+        for (id, job) in registry.iter() {
+            map.insert(id.clone(), job.lock().unwrap().snapshot.clone());
+        }
+        map.into_values().collect()
+    }
+
+    pub fn logs_since(&self, id: &str, after_sequence: u64) -> Result<Vec<JobLog>, String> {
+        if let Some(ref dir) = self.state_dir {
+            let log_path = dir.join(id).join("logs.jsonl");
+            if log_path.is_file() {
+                if let Ok(content) = std::fs::read_to_string(&log_path) {
+                    let logs: Vec<JobLog> = content
+                        .lines()
+                        .filter_map(|line| serde_json::from_str::<JobLog>(line).ok())
+                        .filter(|entry| entry.sequence > after_sequence)
+                        .collect();
+                    return Ok(logs);
+                }
+            }
+        }
+        let handle = self.find(id)?;
+        let job = handle.lock().unwrap();
+        Ok(job
+            .snapshot
+            .log_tail
+            .iter()
+            .filter(|entry| entry.sequence > after_sequence)
+            .cloned()
+            .collect())
     }
 
     pub fn cancel(&self, id: &str) -> Result<(), String> {
@@ -345,6 +421,9 @@ async fn run(
             job.snapshot.report_error = Some(error.to_string());
         }
     }
+    if let Some(ref dir) = job.state_dir {
+        persist_snapshot(dir, &job.snapshot);
+    }
 }
 
 pub fn execution_report(job: &JobSnapshot) -> serde_json::Value {
@@ -423,6 +502,45 @@ fn detect_convergence(text: &str) -> Option<String> {
     None
 }
 
+fn persist_snapshot(state_dir: &Path, snapshot: &JobSnapshot) {
+    let job_dir = state_dir.join(&snapshot.id);
+    if std::fs::create_dir_all(&job_dir).is_ok() {
+        if let Ok(json) = serde_json::to_string_pretty(snapshot) {
+            let _ = std::fs::write(job_dir.join("snapshot.json"), json);
+        }
+    }
+}
+
+fn append_log_line(state_dir: &Path, id: &str, entry: &JobLog) {
+    let job_dir = state_dir.join(id);
+    if std::fs::create_dir_all(&job_dir).is_ok() {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(job_dir.join("logs.jsonl"))
+        {
+            if let Ok(line) = serde_json::to_string(entry) {
+                let _ = writeln!(file, "{line}");
+            }
+        }
+    }
+}
+
+fn load_snapshot_from_disk(state_dir: &Path, id: &str) -> Option<JobSnapshot> {
+    let path = state_dir.join(id).join("snapshot.json");
+    let content = std::fs::read_to_string(path).ok()?;
+    let mut snap: JobSnapshot = serde_json::from_str(&content).ok()?;
+    // Reconcile orphaned running/cancelling jobs from a previous process
+    if matches!(snap.status, JobStatus::Running | JobStatus::Cancelling) && snap.finished_at.is_none() {
+        snap.status = JobStatus::ConnectionLost;
+        snap.finished_at = Some(Utc::now().to_rfc3339());
+        if snap.error.is_none() {
+            snap.error = Some("Process exited or restarted before job completion; reconciled from disk.".into());
+        }
+    }
+    Some(snap)
+}
+
 fn push_log(job: &Mutex<Job>, stream: &'static str, text: String) {
     let mut job = job.lock().unwrap();
     if let Some(step) = parse_gromacs_step(&text) {
@@ -433,15 +551,22 @@ fn push_log(job: &Mutex<Job>, stream: &'static str, text: String) {
     }
     job.sequence += 1;
     let sequence = job.sequence;
+    let entry = JobLog {
+        sequence,
+        stream: stream.to_string(),
+        text,
+    };
+    if let Some(ref dir) = job.state_dir {
+        append_log_line(dir, &job.snapshot.id, &entry);
+    }
     let tail = &mut job.snapshot.log_tail;
     if tail.len() == 128 {
         tail.pop_front();
     }
-    tail.push_back(JobLog {
-        sequence,
-        stream,
-        text,
-    });
+    tail.push_back(entry);
+    if let Some(ref dir) = job.state_dir {
+        persist_snapshot(dir, &job.snapshot);
+    }
 }
 
 #[cfg(all(test, windows))]

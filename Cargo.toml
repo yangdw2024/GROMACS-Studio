@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/gmx-core",
+    "crates/gmx-mcp",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "5.0.0-alpha.1"
+edition = "2021"
+authors = ["YangDewu"]
+license = "LicenseRef-GROMACS-GUI-NonCommercial-1.0"

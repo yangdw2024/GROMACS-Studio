@@ -1,0 +1,29 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Node / NPM
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Tauri
+/src-tauri/target/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Simulation test run outputs
+demo_run/
+*.tpr
+*.xtc
+*.trr
+*.edr
+# Keep documentation and source

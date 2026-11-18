@@ -1,0 +1,17 @@
+[package]
+name = "gmx-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "Official Model Context Protocol (MCP) server for GROMACS-Studio"
+license = "MIT"
+
+[dependencies]
+gmx-core = { path = "../gmx-core" }
+rmcp = { version = "0.1", features = ["server", "macros", "transport-io"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "0.8"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -46,6 +46,14 @@ pub struct JobId {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GenerateReportParams {
+    pub job_id: String,
+    pub gro_path: Option<String>,
+    pub log_path: Option<String>,
+    pub is_npt: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct WorkspaceInspectParams {
     #[schemars(description = "Absolute path to the GROMACS simulation workspace directory")]
     pub workspace_dir: String,
@@ -205,10 +213,15 @@ impl GmxMcpServer {
         }))?]))
     }
 
-    #[tool(description = "Get actual job state, stage, latest reported GROMACS step, and the last 128 log entries from this MCP session.")]
+    #[tool(description = "Get actual job state, stage, latest reported GROMACS step, and the last 128 log entries from this MCP session or persisted state.")]
     async fn gromacs_job_status(&self, #[tool(aggr)] params: JobId) -> Result<CallToolResult, McpError> {
         let job = self.jobs.status(&params.id).map_err(|e| McpError::invalid_params(e, None))?;
         Ok(CallToolResult::success(vec![Content::json(job)?]))
+    }
+
+    #[tool(description = "List all active and persisted GROMACS jobs.")]
+    async fn list_gromacs_jobs(&self) -> Result<CallToolResult, McpError> {
+        Ok(CallToolResult::success(vec![Content::json(self.jobs.list())?]))
     }
 
     #[tool(description = "Cancel a Local job in this MCP session. Remote cancellation is unavailable.")]
@@ -224,6 +237,27 @@ impl GmxMcpServer {
             return Err(McpError::invalid_params("Job is still active; poll gromacs_job_status", None));
         }
         Ok(CallToolResult::success(vec![Content::json(execution_report(&job))?]))
+    }
+
+    #[tool(description = "Generate a traceable AI scientific report combining job execution evidence with .gro structure and md.log physical validation.")]
+    async fn generate_scientific_report(&self, #[tool(aggr)] params: GenerateReportParams) -> Result<CallToolResult, McpError> {
+        let job = self.jobs.status(&params.job_id).map_err(|e| McpError::invalid_params(e, None))?;
+        let gro_val = params.gro_path.as_deref().map(|p| gmx_core::validation::validate_gro_structure(Path::new(p)));
+        let log_val = params.log_path.as_deref().map(|p| gmx_core::validation::validate_md_log(Path::new(p)));
+        let verdict = if job.exit_code != Some(0) {
+            "execution_failed"
+        } else if let Some(ref c) = job.convergence {
+            if c.starts_with("not_converged:") { "completed_not_converged" } else { "completed_converged" }
+        } else {
+            "completed_unverified_convergence"
+        };
+        Ok(CallToolResult::success(vec![Content::json(serde_json::json!({
+            "job_id": job.id,
+            "scientific_verdict": verdict,
+            "execution": execution_report(&job),
+            "gro_validation": gro_val,
+            "log_validation": log_val,
+        }))?]))
     }
 
     #[tool(

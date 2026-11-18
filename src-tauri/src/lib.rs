@@ -332,6 +332,22 @@ fn job_status(
 }
 
 #[tauri::command]
+fn list_jobs(
+    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
+) -> Vec<gmx_core::jobs::JobSnapshot> {
+    jobs.list()
+}
+
+#[tauri::command]
+fn job_logs_since(
+    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
+    id: String,
+    after_sequence: u64,
+) -> Result<Vec<gmx_core::jobs::JobLog>, String> {
+    jobs.logs_since(&id, after_sequence)
+}
+
+#[tauri::command]
 fn cancel_job(
     jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
     id: String,
@@ -390,7 +406,13 @@ async fn pick_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default().manage(gmx_core::jobs::Jobs::default())
+    let state_dir = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|base| std::path::PathBuf::from(base).join("GROMACS-Studio").join("jobs"));
+    let jobs = gmx_core::jobs::Jobs::with_dirs(None, state_dir)
+        .unwrap_or_else(|_| gmx_core::jobs::Jobs::default());
+    tauri::Builder::default()
+        .manage(jobs)
         .invoke_handler(tauri::generate_handler![
             inspect_workspace,
             parse_gro_preview_cmd,
@@ -409,6 +431,8 @@ pub fn run() {
             test_ssh_connection_cmd,
             submit_job,
             job_status,
+            list_jobs,
+            job_logs_since,
             cancel_job,
             get_mcp_client_config_cmd,
             pick_folder,

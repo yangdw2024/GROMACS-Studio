@@ -637,4 +637,34 @@ mod tests {
             .unwrap()
             .starts_with("not_converged:"));
     }
+
+    #[test]
+    fn persisted_jobs_reconcile_orphaned_running_state() {
+        let dir = std::env::temp_dir().join(format!("gmx_jobs_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let jobs = Jobs::with_dirs(None, Some(dir.clone())).unwrap();
+        let snap = JobSnapshot {
+            id: "orphan-1".into(),
+            status: JobStatus::Running,
+            target: "local".into(),
+            work_dir: ".".into(),
+            started_at: Utc::now().to_rfc3339(),
+            finished_at: None,
+            stage: 1,
+            steps: vec!["mdrun".into()],
+            exit_code: None,
+            error: None,
+            latest_step: Some(10),
+            convergence: None,
+            log_tail: VecDeque::new(),
+            report_path: None,
+            report_error: None,
+        };
+        persist_snapshot(&dir, &snap);
+        let loaded = jobs.status("orphan-1").unwrap();
+        assert_eq!(loaded.status, JobStatus::ConnectionLost);
+        assert!(loaded.finished_at.is_some());
+        assert_eq!(jobs.list().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

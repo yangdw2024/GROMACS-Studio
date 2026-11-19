@@ -48,6 +48,8 @@ import {
   recordMaxwarnOverride,
   submitJob,
   getJobStatus,
+  listJobs,
+  getJobLogsSince,
   cancelJob,
   type JobSnapshot,
 } from "./services/tauriBridge";
@@ -75,7 +77,7 @@ const TAB_ICONS: Record<TabId, React.ComponentType<{ className?: string }>> = {
   mcp: Bot,
 };
 
-type TerminalTab = "live" | "diagnostics" | "manifest";
+type TerminalTab = "live" | "jobs" | "diagnostics" | "manifest";
 
 export const App: React.FC = () => {
   const [lang, setLang] = useState<Language>("zh");
@@ -105,6 +107,7 @@ export const App: React.FC = () => {
 
   // 2. 终端日志与子标签
   const [terminalTab, setTerminalTab] = useState<TerminalTab>("live");
+  const [jobHistory, setJobHistory] = useState<JobSnapshot[]>([]);
   const [logFilter, setLogFilter] = useState<"all" | "stdout" | "stderr" | "system">("all");
   const [autoScroll, setAutoScroll] = useState(true);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
@@ -601,40 +604,46 @@ export const App: React.FC = () => {
             className="shrink-0 border-t border-slate-800 bg-slate-950/95 flex flex-col transition-all duration-75 overflow-hidden"
           >
             {/* Terminal Header & Toolbar */}
-            <div className="h-9 shrink-0 px-3 border-b border-slate-800/80 bg-slate-900/80 flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-1">
+            <div className="h-9 shrink-0 px-3 border-b border-slate-800/80 bg-slate-900/80 flex items-center justify-between gap-2 text-[11px] overflow-x-auto">
+              <div className="flex items-center gap-1 shrink-0">
                 {(
                   [
-                    { id: "live", label: "运行终端 (Terminal)", icon: Terminal },
-                    { id: "diagnostics", label: "系统诊断 (Diagnostics)", icon: Cpu },
-                    { id: "manifest", label: "安全审计清单 (Manifest)", icon: ShieldCheck },
+                    { id: "live", label: "运行终端", icon: Terminal },
+                    { id: "jobs", label: `作业中心 (${jobHistory.length})`, icon: Activity },
+                    { id: "diagnostics", label: "系统诊断", icon: Cpu },
+                    { id: "manifest", label: "审计清单", icon: ShieldCheck },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
                   return (
                     <button
                       key={tab.id}
-                      onClick={() => setTerminalTab(tab.id)}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition ${
+                      onClick={() => {
+                        setTerminalTab(tab.id);
+                        if (tab.id === "jobs") {
+                          listJobs().then(setJobHistory).catch(() => {});
+                        }
+                      }}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md whitespace-nowrap shrink-0 transition ${
                         terminalTab === tab.id
                           ? "bg-slate-800 text-sky-300 font-medium"
                           : "text-slate-400 hover:text-slate-200"
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span>{tab.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {/* Filter */}
                 {terminalTab === "live" && (
                   <>
                     <button
                       onClick={() => setAutoScroll((v) => !v)}
-                      className={`px-2 py-0.5 rounded text-[10px] border transition ${
+                      className={`px-2 py-0.5 rounded text-[10px] border whitespace-nowrap shrink-0 transition ${
                         autoScroll
                           ? "bg-sky-500/15 border-sky-500/40 text-sky-300"
                           : "bg-slate-950 border-slate-800 text-slate-400"
@@ -645,7 +654,7 @@ export const App: React.FC = () => {
                     <select
                       value={logFilter}
                       onChange={(e) => setLogFilter(e.target.value as any)}
-                      className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 text-[10px]"
+                      className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300 text-[10px] shrink-0"
                     >
                       <option value="all">全部日志</option>
                       <option value="stdout">STDOUT</option>
@@ -655,9 +664,19 @@ export const App: React.FC = () => {
                   </>
                 )}
 
+                {terminalTab === "jobs" && (
+                  <button
+                    onClick={() => listJobs().then(setJobHistory).catch(() => {})}
+                    className="px-2 py-0.5 rounded hover:bg-slate-800 text-sky-300 flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>刷新列表</span>
+                  </button>
+                )}
+
                 <button
                   onClick={handleExportLogs}
-                  className="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center gap-1"
+                  className="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center gap-1 whitespace-nowrap shrink-0"
                   title="导出终端日志到文件"
                 >
                   <Download className="w-3 h-3" />
@@ -666,7 +685,7 @@ export const App: React.FC = () => {
 
                 <button
                   onClick={() => setLogs([])}
-                  className="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center gap-1"
+                  className="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>清空</span>
@@ -675,7 +694,7 @@ export const App: React.FC = () => {
                 {/* Minimize / Maximize */}
                 <button
                   onClick={() => setTerminalCollapsed((v) => !v)}
-                  className="p-1 hover:text-slate-200 text-slate-400"
+                  className="p-1 hover:text-slate-200 text-slate-400 shrink-0"
                   title={terminalCollapsed ? "展开终端" : "最小化终端"}
                 >
                   {terminalCollapsed ? (
@@ -709,6 +728,73 @@ export const App: React.FC = () => {
                     ))}
                     <div ref={terminalEndRef} />
                   </>
+                )}
+
+                {terminalTab === "jobs" && (
+                  <div className="space-y-1.5 p-1">
+                    {jobHistory.length === 0 ? (
+                      <div className="text-slate-500">
+                        暂无持久化作业记录（在桌面端运行 GROMACS 作业后将自动落盘至 %LOCALAPPDATA%/GROMACS-Studio/jobs 并在此展示）
+                      </div>
+                    ) : (
+                      jobHistory.map((j) => (
+                        <div
+                          key={j.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                                j.status === "succeeded"
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : j.status === "running"
+                                  ? "bg-sky-500/20 text-sky-300"
+                                  : j.status === "failed"
+                                  ? "bg-rose-500/20 text-rose-300"
+                                  : "bg-amber-500/20 text-amber-300"
+                              }`}
+                            >
+                              {j.status}
+                            </span>
+                            <span className="text-slate-200 truncate">
+                              {j.steps[0] || j.id}
+                            </span>
+                            {j.latest_step !== null && (
+                              <span className="text-sky-400 shrink-0">
+                                step={j.latest_step}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              onClick={async () => {
+                                const entries = await getJobLogsSince(j.id, 0);
+                                entries.forEach((e) =>
+                                  appendLog(e.stream, `[${j.id.slice(0, 6)}] ${e.text}`)
+                                );
+                                setTerminalTab("live");
+                              }}
+                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px]"
+                            >
+                              加载日志
+                            </button>
+                            {j.status === "running" && (
+                              <button
+                                onClick={() =>
+                                  cancelJob(j.id)
+                                    .then(() => listJobs().then(setJobHistory))
+                                    .catch(() => {})
+                                }
+                                className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-[10px]"
+                              >
+                                终止
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 )}
 
                 {terminalTab === "diagnostics" && (

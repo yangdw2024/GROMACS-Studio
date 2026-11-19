@@ -269,6 +269,19 @@ export function getJobStatus(id: string): Promise<JobSnapshot> {
   return invoke("job_status", { id });
 }
 
+export async function listJobs(): Promise<JobSnapshot[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke("list_jobs");
+}
+
+export async function getJobLogsSince(
+  id: string,
+  afterSeq = 0
+): Promise<Array<{ sequence: number; stream: "stdout" | "stderr" | "system"; text: string }>> {
+  if (!isTauriRuntime()) return [];
+  return invoke("job_logs_since", { id, afterSeq });
+}
+
 export function cancelJob(id: string): Promise<void> {
   return invoke("cancel_job", { id });
 }
@@ -293,6 +306,19 @@ export async function pickFile(params: {
     filterName: params.filterName ?? null,
     extensions: params.extensions ?? null,
   });
+}
+
+export async function writeFile(path: string, content: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("write_file_cmd", { path, content });
+  }
+}
+
+export async function readFile(path: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke("read_file_cmd", { path });
+  }
+  return "";
 }
 
 export async function getMcpClientConfig(binaryPath?: string): Promise<string> {

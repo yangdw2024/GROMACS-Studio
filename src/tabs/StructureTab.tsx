@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Boxes, CheckCircle2, FileCheck2, Play } from "lucide-react";
+import { Boxes, CheckCircle2, FileCheck2, Play, Terminal, Eye } from "lucide-react";
 import type { CommandSpec, Language, ValidationResult } from "../types/gromacs";
 import { validateGro, validateLog } from "../services/tauriBridge";
+import { FilePathInput } from "../components/FilePathInput";
 
 interface StructureTabProps {
   lang: Language;
@@ -11,20 +12,31 @@ interface StructureTabProps {
   onLog: (stream: "stdout" | "stderr" | "system", text: string) => void;
 }
 
-const STRUCTURE_TOOLS = [
-  { key: "pdb2gmx", label: "pdb2gmx 拓扑生成" },
-  { key: "editconf", label: "editconf 盒子与平移" },
-  { key: "solvate", label: "solvate 填充溶剂" },
-  { key: "genion", label: "genion 添加抗衡离子" },
-  { key: "insert-molecules", label: "insert-molecules 插入分子" },
-  { key: "genconf", label: "genconf 阵列复制" },
-  { key: "make_ndx", label: "make_ndx 交互式索引" },
-  { key: "select", label: "select 动态几何选区" },
-  { key: "genrestr", label: "genrestr 位置限制 posre" },
-  { key: "confrms", label: "confrms 构象叠合 RMSD" },
-  { key: "check", label: "gmx check 文件完整性" },
-  { key: "dump", label: "gmx dump 底层结构转储" },
-  { key: "packmol", label: "Packmol 混合成膜建盒" },
+interface ToolPreset {
+  key: string;
+  label: string;
+  defaultIn: string;
+  defaultOut: string;
+  inFlag: string;
+  outFlag: string;
+  defaultArgs: string;
+  needsOut: boolean;
+}
+
+const STRUCTURE_TOOLS: ToolPreset[] = [
+  { key: "pdb2gmx", label: "拓扑生成 (pdb2gmx)", defaultIn: "protein.pdb", defaultOut: "processed.gro", inFlag: "-f", outFlag: "-o", defaultArgs: "-p topol.top -ff amber99sb-ildn -water tip3p -ignh", needsOut: true },
+  { key: "editconf", label: "盒子与平移 (editconf)", defaultIn: "processed.gro", defaultOut: "newbox.gro", inFlag: "-f", outFlag: "-o", defaultArgs: "-c -d 1.2 -bt cubic", needsOut: true },
+  { key: "solvate", label: "填充溶剂 (solvate)", defaultIn: "newbox.gro", defaultOut: "solv.gro", inFlag: "-cp", outFlag: "-o", defaultArgs: "-cs spc216.gro -p topol.top", needsOut: true },
+  { key: "genion", label: "添加离子 (genion)", defaultIn: "ions.tpr", defaultOut: "ions.gro", inFlag: "-s", outFlag: "-o", defaultArgs: "-p topol.top -pname NA -nname CL -conc 0.15 -neutral", needsOut: true },
+  { key: "insert-molecules", label: "插入小分子 (insert-molecules)", defaultIn: "newbox.gro", defaultOut: "inserted.gro", inFlag: "-f", outFlag: "-o", defaultArgs: "-ci ligand.gro -nmol 10", needsOut: true },
+  { key: "genconf", label: "阵列复制 (genconf)", defaultIn: "unit.gro", defaultOut: "array.gro", inFlag: "-f", outFlag: "-o", defaultArgs: "-nbox 2 2 2", needsOut: true },
+  { key: "make_ndx", label: "交互式索引 (make_ndx)", defaultIn: "em.gro", defaultOut: "index.ndx", inFlag: "-f", outFlag: "-o", defaultArgs: "", needsOut: true },
+  { key: "select", label: "动态几何选区 (select)", defaultIn: "md.tpr", defaultOut: "sel.ndx", inFlag: "-s", outFlag: "-on", defaultArgs: "-select 'resname SOL and z > 4'", needsOut: true },
+  { key: "genrestr", label: "位置限制 (genrestr)", defaultIn: "em.gro", defaultOut: "posre_lig.itp", inFlag: "-f", outFlag: "-o", defaultArgs: "-fc 1000 1000 1000", needsOut: true },
+  { key: "confrms", label: "构象叠合 RMSD (confrms)", defaultIn: "em.gro", defaultOut: "fit.pdb", inFlag: "-f1", outFlag: "-o", defaultArgs: "-f2 npt.gro", needsOut: true },
+  { key: "check", label: "文件完整性检查 (check)", defaultIn: "md.xtc", defaultOut: "", inFlag: "-f", outFlag: "", defaultArgs: "", needsOut: false },
+  { key: "dump", label: "底层结构转储 (dump)", defaultIn: "em.tpr", defaultOut: "", inFlag: "-s", outFlag: "", defaultArgs: "", needsOut: false },
+  { key: "packmol", label: "Packmol 混合建盒", defaultIn: "packmol.inp", defaultOut: "packed.pdb", inFlag: "<", outFlag: "", defaultArgs: "", needsOut: false },
 ];
 
 export const StructureTab: React.FC<StructureTabProps> = ({
@@ -34,28 +46,69 @@ export const StructureTab: React.FC<StructureTabProps> = ({
   onLoadGroPreview,
   onLog,
 }) => {
-  const [selectedTool, setSelectedTool] = useState("editconf");
-  const [groFile, setGroFile] = useState("em.gro");
+  const [selectedTool, setSelectedTool] = useState<ToolPreset>(STRUCTURE_TOOLS[1]);
+  const [inFile, setInFile] = useState(STRUCTURE_TOOLS[1].defaultIn);
+  const [outFile, setOutFile] = useState(STRUCTURE_TOOLS[1].defaultOut);
+  const [extraArgs, setExtraArgs] = useState(STRUCTURE_TOOLS[1].defaultArgs);
+  const [stdinText, setStdinText] = useState("");
   const [logFile, setLogFile] = useState("md.log");
-  const [extraArgs, setExtraArgs] = useState("-c -d 1.2 -bt cubic");
   const [valResult, setValResult] = useState<ValidationResult | null>(null);
+
+  const handleSelectTool = (tool: ToolPreset) => {
+    setSelectedTool(tool);
+    setInFile(tool.defaultIn);
+    setOutFile(tool.defaultOut);
+    setExtraArgs(tool.defaultArgs);
+    setStdinText(tool.key === "genion" ? "SOL\n" : tool.key === "make_ndx" ? "q\n" : "");
+  };
+
+  const buildCurrentSpec = (): CommandSpec => {
+    if (selectedTool.key === "packmol") {
+      return {
+        program: "packmol",
+        args: [],
+        stdin: null,
+        description: `Packmol (${inFile})`,
+      };
+    }
+    const args: string[] = [selectedTool.key];
+    if (inFile.trim() && selectedTool.inFlag) {
+      args.push(selectedTool.inFlag, inFile.trim());
+    }
+    if (selectedTool.needsOut && outFile.trim() && selectedTool.outFlag) {
+      args.push(selectedTool.outFlag, outFile.trim());
+    }
+    args.push(...extraArgs.split(/\s+/).filter(Boolean));
+    return {
+      program: "gmx",
+      args,
+      stdin: stdinText.trim() ? `${stdinText.trim()}\n` : null,
+      description: `Structure Tool: gmx ${selectedTool.key}`,
+    };
+  };
+
+  const spec = buildCurrentSpec();
 
   return (
     <div className="space-y-4 text-xs">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3.5">
         <div className="font-semibold text-slate-200 flex items-center gap-2">
           <Boxes className="w-4 h-4 text-sky-400" />
           <span>
-            {lang === "zh" ? "13 项结构与拓扑工具箱" : "13 Structure & Topology Tools"}
+            {lang === "zh"
+              ? "13 项结构、索引与拓扑工具箱"
+              : "13 Structure, Index & Topology Tools"}
           </span>
         </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
           {STRUCTURE_TOOLS.map((t) => (
             <button
               key={t.key}
-              onClick={() => setSelectedTool(t.key)}
+              type="button"
+              onClick={() => handleSelectTool(t)}
               className={`px-2.5 py-2 rounded-lg border text-left transition ${
-                selectedTool === t.key
+                selectedTool.key === t.key
                   ? "bg-sky-500/15 border-sky-500 text-sky-200"
                   : "bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700"
               }`}
@@ -66,102 +119,143 @@ export const StructureTab: React.FC<StructureTabProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2">
-          <input
-            value={groFile}
-            onChange={(e) => setGroFile(e.target.value)}
-            placeholder="input.gro"
-            className="rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-800/80">
+          <FilePathInput
+            label="输入文件 (结构 / TPR / 轨迹)"
+            flagHint={selectedTool.inFlag}
+            value={inFile}
+            onChange={setInFile}
+            extensions={["gro", "pdb", "tpr", "xtc", "inp"]}
+            workDir={workDir}
           />
-          <input
-            value={extraArgs}
-            onChange={(e) => setExtraArgs(e.target.value)}
-            placeholder="Extra CLI flags"
-            className="md:col-span-2 rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
-          />
+          {selectedTool.needsOut && (
+            <FilePathInput
+              label="输出文件"
+              flagHint={selectedTool.outFlag}
+              value={outFile}
+              onChange={setOutFile}
+              extensions={["gro", "pdb", "ndx", "itp"]}
+              workDir={workDir}
+            />
+          )}
+          <label className="space-y-1">
+            <span className="text-[11px] text-slate-400">附加 CLI 参数</span>
+            <input
+              value={extraArgs}
+              onChange={(e) => setExtraArgs(e.target.value)}
+              placeholder="例如: -c -d 1.2 -bt cubic"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[11px] text-slate-400">
+              标准输入交互 (stdin，可选，如 SOL 或 q)
+            </span>
+            <input
+              value={stdinText}
+              onChange={(e) => setStdinText(e.target.value)}
+              placeholder="留空则不传 stdin"
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
+            />
+          </label>
+        </div>
+
+        {/* 实时命令预览 */}
+        <div className="rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-2 font-mono text-[11px] text-sky-200/90 flex items-center gap-2">
+          <Terminal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span className="break-all">
+            {spec.stdin ? `echo "${spec.stdin.trim()}" | ` : ""}
+            {spec.program} {spec.args.join(" ")}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() =>
-              onExecuteCommands([
-                {
-                  program: selectedTool === "packmol" ? "packmol" : "gmx",
-                  args:
-                    selectedTool === "packmol"
-                      ? []
-                      : [selectedTool, "-f", groFile, ...extraArgs.split(/\s+/).filter(Boolean)],
-                  stdin: null,
-                  description: `Structure Tool: ${selectedTool}`,
-                },
-              ])
-            }
-            className="px-3.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold flex items-center gap-1.5"
+            type="button"
+            onClick={() => onExecuteCommands([spec])}
+            className="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold flex items-center gap-1.5 transition"
           >
             <Play className="w-3.5 h-3.5" />
-            {lang === "zh" ? `运行 ${selectedTool}` : `Run ${selectedTool}`}
+            {lang === "zh"
+              ? `运行 ${selectedTool.key}`
+              : `Run ${selectedTool.key}`}
           </button>
 
           <button
-            onClick={() => onLoadGroPreview(`${workDir}/${groFile}`)}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+            type="button"
+            onClick={() => onLoadGroPreview(`${workDir}/${outFile || inFile}`)}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5 transition"
           >
-            {lang === "zh" ? "刷新 3D WebGPU 视口" : "Load in 3D Viewport"}
+            <Eye className="w-3.5 h-3.5 text-sky-400" />
+            {lang === "zh" ? "在 3D 视口预览" : "Preview in 3D"}
           </button>
 
           <button
+            type="button"
             onClick={async () => {
-              const res = await validateGro(`${workDir}/${groFile}`);
+              const target = inFile.endsWith(".gro") ? inFile : outFile || inFile;
+              const res = await validateGro(`${workDir}/${target}`);
               setValResult(res);
               onLog("system", `GRO 校验 [${res.status}]: ${res.summary}`);
             }}
-            className="px-3.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 flex items-center gap-1.5"
+            className="px-3.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 flex items-center gap-1.5 transition"
           >
             <FileCheck2 className="w-3.5 h-3.5" />
-            {lang === "zh" ? "校验 GRO 结构" : "Validate GRO"}
+            {lang === "zh" ? "校验 GRO 结构完整性" : "Validate GRO"}
           </button>
-
-          <div className="flex items-center gap-1.5 ml-auto">
-            <input
-              value={logFile}
-              onChange={(e) => setLogFile(e.target.value)}
-              className="w-28 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1 font-mono text-slate-100"
-            />
-            <button
-              onClick={async () => {
-                const res = await validateLog(`${workDir}/${logFile}`);
-                setValResult(res);
-                onLog("system", `md.log 校验 [${res.status}]: ${res.summary}`);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              {lang === "zh" ? "校验 md.log" : "Validate md.log"}
-            </button>
-          </div>
         </div>
       </div>
 
-      {valResult && (
-        <div
-          className={`rounded-xl border p-3.5 ${
-            valResult.status === "PASS"
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-              : valResult.status === "WARNING"
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
-              : "border-rose-500/40 bg-rose-500/10 text-rose-200"
-          }`}
-        >
-          <div className="font-semibold">
-            [{valResult.status}] {valResult.summary}
-          </div>
-          {valResult.issues.map((iss, i) => (
-            <div key={i} className="mt-1.5 text-[11px] opacity-90">
-              • [{iss.code}] {iss.message} → {iss.recommendation}
-            </div>
-          ))}
+      {/* 日志收敛诊断卡片 */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+        <div className="font-semibold text-slate-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <span>{lang === "zh" ? "模拟日志 (md.log) 科学收敛校验" : "MD Log Convergence Audit"}</span>
         </div>
-      )}
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="flex-1 min-w-[240px]">
+            <FilePathInput
+              label="GROMACS 运行日志文件 (.log)"
+              value={logFile}
+              onChange={setLogFile}
+              extensions={["log"]}
+              workDir={workDir}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await validateLog(`${workDir}/${logFile}`);
+              setValResult(res);
+              onLog("system", `LOG 校验 [${res.status}]: ${res.summary}`);
+            }}
+            className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
+          >
+            执行收敛与 LINCS 校验
+          </button>
+        </div>
+
+        {valResult && (
+          <div
+            className={`p-3 rounded-lg border font-mono text-[11px] space-y-1 ${
+              valResult.status === "PASS"
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-200"
+                : valResult.status === "WARNING"
+                ? "bg-amber-500/10 border-amber-500/30 text-amber-200"
+                : "bg-rose-500/10 border-rose-500/30 text-rose-200"
+            }`}
+          >
+            <div className="font-semibold">
+              [{valResult.status}] {valResult.summary}
+            </div>
+            {valResult.issues.map((issue, idx) => (
+              <div key={idx} className="text-[10.5px] opacity-90">
+                • [{issue.code}] {issue.message}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

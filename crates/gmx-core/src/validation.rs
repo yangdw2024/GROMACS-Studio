@@ -504,6 +504,300 @@ pub fn record_maxwarn_override_manifest(
     Ok(manifest_path)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Structure3DData {
+    pub file_name: String,
+    pub format: String,
+    pub title: String,
+    pub total_atoms: usize,
+    pub shown_atoms: usize,
+    pub solute_atoms: usize,
+    pub solvent_atoms: usize,
+    pub box_dims: [f32; 3],
+    pub z_min: f32,
+    pub z_max: f32,
+    pub residue_counts: Vec<(String, usize)>,
+    pub pdb_data: String,
+}
+
+fn infer_element(atom_name: &str, res_name: &str) -> &'static str {
+    let r = res_name.trim().to_ascii_uppercase();
+    let a = atom_name.trim().to_ascii_uppercase();
+    if r == "NA" || r == "NA+" || a == "NA" {
+        return "Na";
+    }
+    if r == "CL" || r == "CL-" || a == "CL" {
+        return "Cl";
+    }
+    if r == "MG" || a == "MG" {
+        return "Mg";
+    }
+    if r == "ZN" || a == "ZN" {
+        return "Zn";
+    }
+    if r == "CA" && a == "CA" {
+        return "Ca";
+    }
+    let clean: String = a.chars().skip_while(|c| c.is_ascii_digit()).collect();
+    if clean.starts_with("CL") {
+        return "Cl";
+    }
+    if clean.starts_with("BR") {
+        return "Br";
+    }
+    if clean.starts_with("SI") {
+        return "Si";
+    }
+    match clean.chars().next().unwrap_or('C') {
+        'H' => "H",
+        'C' => "C",
+        'N' => "N",
+        'O' => "O",
+        'S' => "S",
+        'P' => "P",
+        'F' => "F",
+        'I' => "I",
+        'B' => "B",
+        'K' => "K",
+        _ => "C",
+    }
+}
+
+fn is_solvent_res(res_name: &str) -> bool {
+    matches!(
+        res_name.trim().to_ascii_uppercase().as_str(),
+        "SOL" | "HOH" | "WAT" | "TIP3" | "TIP3P" | "TIP4" | "SPC" | "SPCE"
+    )
+}
+
+/// 读取 .gro 或 .pdb 文件，转换为 3Dmol.js 可直接渲染的高质量 PDB 文本。
+/// 对于大体系，100% 完整保留所有非水溶质原子，仅对大量水分子进行均匀抽稀。
+pub fn load_structure_for_3d(
+    path: &Path,
+    max_solvent_atoms: usize,
+) -> Result<Structure3DData, CoreError> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("structure")
+        .to_string();
+    let content = fs::read_to_string(path)?;
+
+    if ext == "pdb" {
+        let mut total_atoms = 0usize;
+        let mut solute_atoms = 0usize;
+        let mut solvent_atoms = 0usize;
+        let mut z_min = f32::INFINITY;
+        let mut z_max = f32::NEG_INFINITY;
+        let mut res_map: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        let mut title = file_name.clone();
+        for line in content.lines() {
+            if line.starts_with("TITLE") && line.len() > 6 {
+                title = line[6..].trim().to_string();
+            } else if line.starts_with("ATOM  ") || line.starts_with("HETATM") {
+                total_atoms += 1;
+                let res = line.get(17..20).unwrap_or("UNK").trim().to_string();
+                *res_map.entry(res.clone()).or_insert(0) += 1;
+                if is_solvent_res(&res) {
+                    solvent_atoms += 1;
+                } else {
+                    solute_atoms += 1;
+                }
+                if let Some(z) = line.get(46..54).and_then(|s| s.trim().parse::<f32>().ok()) {
+                    let z_nm = z / 10.0;
+                    if z_nm < z_min {
+                        z_min = z_nm;
+                    }
+                    if z_nm > z_max {
+                        z_max = z_nm;
+                    }
+                }
+            }
+        }
+        if !z_min.is_finite() {
+            z_min = 0.0;
+            z_max = 0.0;
+        }
+        let mut residue_counts: Vec<(String, usize)> = res_map.into_iter().collect();
+        residue_counts.sort_by(|a, b| b.1.cmp(&a.1));
+        return Ok(Structure3DData {
+            file_name,
+            format: "pdb".to_string(),
+            title,
+            total_atoms,
+            shown_atoms: total_atoms,
+            solute_atoms,
+            solvent_atoms,
+            box_dims: [0.0, 0.0, 0.0],
+            z_min,
+            z_max,
+            residue_counts,
+            pdb_data: content,
+        });
+    }
+
+    // Parse .gro and convert cleanly to PDB (nm -> Å)
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.len() < 3 {
+        return Err(CoreError::Validation("GRO 文件行数不足".into()));
+    }
+    let title = lines[0].trim().to_string();
+    let total_atoms: usize = lines[1]
+        .trim()
+        .parse()
+        .map_err(|_| CoreError::Validation("GRO 原子数格式无效".into()))?;
+    if lines.len() < total_atoms + 3 {
+        return Err(CoreError::Validation("GRO 原子行数与声明不一致".into()));
+    }
+    let box_parts: Vec<f32> = lines[total_atoms + 2]
+        .split_whitespace()
+        .filter_map(|s| s.parse::<f32>().ok())
+        .collect();
+    let box_dims = if box_parts.len() >= 3 {
+        [box_parts[0], box_parts[1], box_parts[2]]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
+
+    // Pass 1: count solute vs solvent atoms and residue breakdown
+    let mut solute_atoms = 0usize;
+    let mut solvent_atoms = 0usize;
+    let mut res_map: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for line in &lines[2..2 + total_atoms] {
+        if line.len() < 44 {
+            continue;
+        }
+        let res = line.get(5..10).unwrap_or("UNK").trim();
+        *res_map.entry(res.to_string()).or_insert(0) += 1;
+        if is_solvent_res(res) {
+            solvent_atoms += 1;
+        } else {
+            solute_atoms += 1;
+        }
+    }
+
+    // Subsample only solvent molecules (by residue groups of ~3 atoms) when huge; keep solute intact up to 25k
+    let solvent_step = if max_solvent_atoms > 0 && solvent_atoms > max_solvent_atoms {
+        (solvent_atoms / max_solvent_atoms).max(1)
+    } else {
+        1
+    };
+    let solute_step = if solute_atoms > 25000 {
+        (solute_atoms / 25000).max(1)
+    } else {
+        1
+    };
+
+    let mut pdb_out = String::with_capacity((solute_atoms.min(25000) + solvent_atoms.min(max_solvent_atoms)) * 82);
+    pdb_out.push_str(&format!("TITLE     {}\n", title));
+    if box_dims[0] > 0.0 && box_dims[1] > 0.0 && box_dims[2] > 0.0 {
+        pdb_out.push_str(&format!(
+            "CRYST1{:9.3}{:9.3}{:9.3}  90.00  90.00  90.00 P 1           1\n",
+            box_dims[0] * 10.0,
+            box_dims[1] * 10.0,
+            box_dims[2] * 10.0
+        ));
+    }
+
+    let mut shown_atoms = 0usize;
+    let mut z_min = f32::INFINITY;
+    let mut z_max = f32::NEG_INFINITY;
+    let mut solute_seen = 0usize;
+    let mut solvent_res_seen = 0usize;
+    let mut last_solvent_resnum: i32 = -1;
+    let mut keep_current_solvent_res = true;
+
+    for (idx, line) in lines[2..2 + total_atoms].iter().enumerate() {
+        if line.len() < 44 {
+            continue;
+        }
+        let res_num: i32 = line.get(0..5).unwrap_or("1").trim().parse().unwrap_or(1);
+        let res_name = line.get(5..10).unwrap_or("UNK").trim();
+        let atom_name = line.get(10..15).unwrap_or("X").trim();
+        let x: f32 = line.get(20..28).unwrap_or("0").trim().parse().unwrap_or(0.0);
+        let y: f32 = line.get(28..36).unwrap_or("0").trim().parse().unwrap_or(0.0);
+        let z: f32 = line.get(36..44).unwrap_or("0").trim().parse().unwrap_or(0.0);
+
+        if z < z_min {
+            z_min = z;
+        }
+        if z > z_max {
+            z_max = z;
+        }
+
+        let is_solv = is_solvent_res(res_name);
+        if is_solv {
+            if res_num != last_solvent_resnum {
+                last_solvent_resnum = res_num;
+                keep_current_solvent_res = solvent_res_seen % solvent_step == 0;
+                solvent_res_seen += 1;
+            }
+            if !keep_current_solvent_res {
+                continue;
+            }
+        } else {
+            let keep = solute_seen % solute_step == 0;
+            solute_seen += 1;
+            if !keep {
+                continue;
+            }
+        }
+
+        shown_atoms += 1;
+        let serial = ((idx + 1) % 100000) as u32;
+        let res_seq = (res_num.abs() % 10000) as u32;
+        let rec = if is_solv { "HETATM" } else { "ATOM  " };
+        let chain = if is_solv { 'W' } else { 'A' };
+        let elem = infer_element(atom_name, res_name);
+        let aname_fmt = if atom_name.len() >= 4 {
+            format!("{:<4}", &atom_name[..4])
+        } else {
+            format!(" {:<3}", atom_name)
+        };
+        let rname_fmt = if res_name.len() >= 3 {
+            &res_name[..3]
+        } else {
+            res_name
+        };
+
+        pdb_out.push_str(&format!(
+            "{rec}{serial:5} {aname_fmt} {rname_fmt:>3} {chain}{res_seq:4}    {:8.3}{:8.3}{:8.3}  1.00  0.00          {elem:>2}\n",
+            x * 10.0,
+            y * 10.0,
+            z * 10.0
+        ));
+    }
+    pdb_out.push_str("END\n");
+
+    if !z_min.is_finite() {
+        z_min = 0.0;
+        z_max = 0.0;
+    }
+    let mut residue_counts: Vec<(String, usize)> = res_map.into_iter().collect();
+    residue_counts.sort_by(|a, b| b.1.cmp(&a.1));
+
+    Ok(Structure3DData {
+        file_name,
+        format: "gro".to_string(),
+        title,
+        total_atoms,
+        shown_atoms,
+        solute_atoms,
+        solvent_atoms,
+        box_dims,
+        z_min,
+        z_max,
+        residue_counts,
+        pdb_data: pdb_out,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

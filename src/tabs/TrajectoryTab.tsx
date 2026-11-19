@@ -5,18 +5,22 @@ import { FilePathInput } from "../components/FilePathInput";
 
 interface TrajectoryTabProps {
   lang: Language;
+  workDir?: string;
   onExecuteCommands: (cmds: CommandSpec[]) => void;
 }
 
 const PBC_STEPS = [
-  { id: 1, title: "1. whole (-pbc whole)", desc: "修复跨边界断裂分子", args: ["-pbc", "whole"], defaultStdin: "0\n", defaultOut: "md_whole.xtc" },
-  { id: 2, title: "2. nojump (-pbc nojump)", desc: "消除分子跨盒瞬移", args: ["-pbc", "nojump"], defaultStdin: "0\n", defaultOut: "md_nojump.xtc" },
-  { id: 3, title: "3. center (-center -pbc mol -ur compact)", desc: "居中溶质并紧致化盒子", args: ["-center", "-pbc", "mol", "-ur", "compact"], defaultStdin: "1\n0\n", defaultOut: "md_center.xtc" },
-  { id: 4, title: "4. fit (-fit rot+trans)", desc: "去除平动与转动叠加", args: ["-fit", "rot+trans"], defaultStdin: "4\n0\n", defaultOut: "md_fit.xtc" },
-  { id: 5, title: "5. dry (去溶剂干轨迹)", desc: "仅导出非水/溶质组", args: ["-pbc", "mol"], defaultStdin: "1\n", defaultOut: "md_dry.xtc" },
+  { id: 1, title: "1. whole", desc: "修复跨边界断裂分子 (-pbc whole)", args: ["-pbc", "whole"], defaultStdin: "0", defaultOut: "md_whole.xtc" },
+  { id: 2, title: "2. nojump", desc: "消除跨盒瞬移 (-pbc nojump)", args: ["-pbc", "nojump"], defaultStdin: "0", defaultOut: "md_nojump.xtc" },
+  { id: 3, title: "3. center", desc: "溶质居中与紧致化 (-center -pbc mol -ur compact)", args: ["-center", "-pbc", "mol", "-ur", "compact"], defaultStdin: "1 0", defaultOut: "md_center.xtc" },
+  { id: 4, title: "4. fit", desc: "去除平动与转动 (-fit rot+trans)", args: ["-fit", "rot+trans"], defaultStdin: "4 0", defaultOut: "md_fit.xtc" },
+  { id: 5, title: "5. dry", desc: "去溶剂干轨迹", args: ["-pbc", "mol"], defaultStdin: "1", defaultOut: "md_dry.xtc" },
 ];
 
-export const TrajectoryTab: React.FC<TrajectoryTabProps> = ({ lang, onExecuteCommands }) => {
+export const TrajectoryTab: React.FC<TrajectoryTabProps> = ({ workDir, onExecuteCommands }) => {
+  const [gmxBin, setGmxBin] = useState(
+    "D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
+  );
   const [tpr, setTpr] = useState("md.tpr");
   const [xtc, setXtc] = useState("md.xtc");
   const [ndx, setNdx] = useState("");
@@ -35,13 +39,9 @@ export const TrajectoryTab: React.FC<TrajectoryTabProps> = ({ lang, onExecuteCom
     if (bPs > 0) args.push("-b", String(bPs));
     if (ePs > 0) args.push("-e", String(ePs));
     if (dtPs > 0) args.push("-dt", String(dtPs));
-    const stdinLines = stdinGroups
-      .trim()
-      .split(/[\s,]+/)
-      .filter(Boolean)
-      .join("\n");
+    const stdinLines = stdinGroups.trim().split(/[\s,]+/).filter(Boolean).join("\n");
     return {
-      program: "gmx",
+      program: gmxBin,
       args,
       stdin: stdinLines ? `${stdinLines}\n` : null,
       description: `PBC Preprocessing: ${step.title}`,
@@ -51,128 +51,88 @@ export const TrajectoryTab: React.FC<TrajectoryTabProps> = ({ lang, onExecuteCom
   const spec = buildSpec();
 
   return (
-    <div className="space-y-4 text-xs">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3.5">
-        <div className="font-semibold text-slate-200 flex items-center gap-2">
-          <Film className="w-4 h-4 text-sky-400" />
-          <span>
-            {lang === "zh"
-              ? "5 步周期性边界 (PBC) 预处理 & 轨迹截断重采样"
-              : "5-Step PBC Preprocessing & Trajectory Slicing"}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <FilePathInput
-            label="输入拓扑/结构 (.tpr / .gro)"
-            flagHint="-s"
-            value={tpr}
-            onChange={setTpr}
-            extensions={["tpr", "gro"]}
-          />
-          <FilePathInput
-            label="输入轨迹文件 (.xtc / .trr)"
-            flagHint="-f"
-            value={xtc}
-            onChange={setXtc}
-            extensions={["xtc", "trr"]}
-          />
-          <FilePathInput
-            label="输出轨迹文件 (.xtc / .pdb / .gro)"
-            flagHint="-o"
-            value={outXtc}
-            onChange={setOutXtc}
-            extensions={["xtc", "trr", "pdb", "gro"]}
-          />
-          <FilePathInput
-            label="自定义索引文件 (可选)"
-            flagHint="-n"
-            value={ndx}
-            onChange={setNdx}
-            placeholder="留空则使用默认组"
-            extensions={["ndx"]}
+    <div className="gmx-panel p-4 md:p-5 space-y-4">
+      <div className="gmx-section space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-sm flex items-center gap-2">
+            <Film className="w-4 h-4" style={{ color: "var(--accent)" }} />
+            <span>周期性边界 (PBC) 预处理 & 轨迹抽帧 (gmx trjconv)</span>
+          </div>
+          <input
+            value={gmxBin}
+            onChange={(e) => setGmxBin(e.target.value)}
+            className="gmx-input font-mono h-7 max-w-[340px] text-[11px]"
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          {PBC_STEPS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => {
-                setStepId(s.id);
-                setOutXtc(s.defaultOut);
-                setStdinGroups(s.defaultStdin.trim().replace(/\n/g, " "));
-              }}
-              className={`px-2.5 py-2 rounded-lg border text-left transition ${
-                stepId === s.id
-                  ? "bg-sky-500/15 border-sky-500 text-sky-200"
-                  : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
-              }`}
-            >
-              <div className="font-mono text-[11px] font-semibold">{s.title}</div>
-              <div className="text-[10px] text-slate-400 mt-0.5">{s.desc}</div>
-            </button>
-          ))}
+        <div className="gmx-grid-2">
+          <FilePathInput label="输入拓扑/结构 (.tpr / .gro)" flagHint="-s" value={tpr} onChange={setTpr} extensions={["tpr", "gro"]} workDir={workDir} />
+          <FilePathInput label="输入轨迹 (.xtc / .trr)" flagHint="-f" value={xtc} onChange={setXtc} extensions={["xtc", "trr"]} workDir={workDir} />
+          <FilePathInput label="输出轨迹 (.xtc / .pdb / .gro)" flagHint="-o" value={outXtc} onChange={setOutXtc} extensions={["xtc", "trr", "pdb", "gro"]} workDir={workDir} />
+          <FilePathInput label="自定义索引 (可选)" flagHint="-n" value={ndx} onChange={setNdx} placeholder="留空使用默认索引" extensions={["ndx"]} workDir={workDir} />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <label className="space-y-1">
-            <span className="text-[11px] text-slate-400">交互组选择 (空格分隔)</span>
-            <input
-              value={stdinGroups}
-              onChange={(e) => setStdinGroups(e.target.value)}
-              placeholder="例如: 1 0"
-              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-slate-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-slate-400">起始时间 -b (ps, 0=默认)</span>
-            <input
-              type="number"
-              min={0}
-              value={bPs}
-              onChange={(e) => setBPs(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-slate-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-slate-400">结束时间 -e (ps, 0=末尾)</span>
-            <input
-              type="number"
-              min={0}
-              value={ePs}
-              onChange={(e) => setEPs(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-slate-100"
-            />
-          </label>
-          <label className="space-y-1">
-            <span className="text-[11px] text-slate-400">抽帧步长 -dt (ps, 0=全部)</span>
-            <input
-              type="number"
-              min={0}
-              value={dtPs}
-              onChange={(e) => setDtPs(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-slate-100"
-            />
-          </label>
+        <div className="gmx-grid-4">
+          {PBC_STEPS.map((s) => {
+            const active = stepId === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => {
+                  setStepId(s.id);
+                  setOutXtc(s.defaultOut);
+                  setStdinGroups(s.defaultStdin);
+                }}
+                className="px-3 py-2 rounded-lg text-left transition"
+                style={{
+                  backgroundColor: active ? "var(--bg-active)" : "var(--bg-panel)",
+                  border: `1px solid ${active ? "var(--accent)" : "var(--border-subtle)"}`,
+                  color: active ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                <div className="font-mono font-semibold text-xs">{s.title}</div>
+                <div className="text-[11px] mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                  {s.desc}
+                </div>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-2 font-mono text-[11px] text-sky-200/90 flex items-center gap-2">
-          <Terminal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+        <div className="gmx-grid-4">
+          <div>
+            <label className="gmx-label">交互组选择 (空格分隔)</label>
+            <input value={stdinGroups} onChange={(e) => setStdinGroups(e.target.value)} className="gmx-input font-mono" />
+          </div>
+          <div>
+            <label className="gmx-label">起始 -b (ps, 0=默认)</label>
+            <input type="number" min={0} value={bPs} onChange={(e) => setBPs(Number(e.target.value))} className="gmx-input font-mono" />
+          </div>
+          <div>
+            <label className="gmx-label">结束 -e (ps, 0=末尾)</label>
+            <input type="number" min={0} value={ePs} onChange={(e) => setEPs(Number(e.target.value))} className="gmx-input font-mono" />
+          </div>
+          <div>
+            <label className="gmx-label">步长 -dt (ps, 0=全部)</label>
+            <input type="number" min={0} value={dtPs} onChange={(e) => setDtPs(Number(e.target.value))} className="gmx-input font-mono" />
+          </div>
+        </div>
+
+        <div
+          className="rounded-lg px-3 py-2 font-mono text-[11.5px] flex items-center gap-2"
+          style={{ backgroundColor: "var(--bg-code)", border: "1px solid var(--border-subtle)" }}
+        >
+          <Terminal className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
           <span className="break-all">
             {spec.stdin ? `printf "${spec.stdin.replace(/\n/g, "\\n")}" | ` : ""}
             {spec.program} {spec.args.join(" ")}
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onExecuteCommands([spec])}
-          className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold flex items-center gap-1.5 transition"
-        >
+        <button type="button" onClick={() => onExecuteCommands([spec])} className="gmx-btn gmx-btn-primary">
           <Play className="w-3.5 h-3.5" />
-          {lang === "zh" ? "执行轨迹 PBC 处理 (gmx trjconv)" : "Run PBC Trjconv"}
+          执行轨迹 PBC 处理 (gmx trjconv)
         </button>
       </div>
     </div>

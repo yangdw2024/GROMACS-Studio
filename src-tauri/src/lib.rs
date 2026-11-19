@@ -14,8 +14,9 @@ use gmx_core::{
         SlurmJobConfig,
     },
     validation::{
-        extract_grompp_warnings, parse_gro_preview, record_maxwarn_override_manifest,
-        validate_gro_structure, validate_md_log, GroPreview, ValidationResult,
+        extract_grompp_warnings, load_structure_for_3d, parse_gro_preview,
+        record_maxwarn_override_manifest, validate_gro_structure, validate_md_log, GroPreview,
+        Structure3DData, ValidationResult,
     },
     xvg::{parse_xvg_file, XvgData},
 };
@@ -28,9 +29,14 @@ use tokio::process::Command;
 pub struct WorkspaceOverview {
     pub workspace_dir: String,
     pub exists: bool,
+    pub pdb_files: Vec<String>,
     pub gro_files: Vec<String>,
     pub top_files: Vec<String>,
+    pub itp_files: Vec<String>,
     pub mdp_files: Vec<String>,
+    pub tpr_files: Vec<String>,
+    pub xtc_files: Vec<String>,
+    pub edr_files: Vec<String>,
     pub ndx_files: Vec<String>,
     pub xvg_files: Vec<String>,
     pub log_files: Vec<String>,
@@ -65,9 +71,14 @@ fn inspect_workspace(workspace_dir: String) -> WorkspaceOverview {
     let mut overview = WorkspaceOverview {
         workspace_dir: workspace_dir.clone(),
         exists: is_dir,
+        pdb_files: Vec::new(),
         gro_files: Vec::new(),
         top_files: Vec::new(),
+        itp_files: Vec::new(),
         mdp_files: Vec::new(),
+        tpr_files: Vec::new(),
+        xtc_files: Vec::new(),
+        edr_files: Vec::new(),
         ndx_files: Vec::new(),
         xvg_files: Vec::new(),
         log_files: Vec::new(),
@@ -79,12 +90,22 @@ fn inspect_workspace(workspace_dir: String) -> WorkspaceOverview {
             for entry in entries.flatten() {
                 if let Some(name) = entry.file_name().to_str() {
                     let lower = name.to_ascii_lowercase();
-                    if lower.ends_with(".gro") {
+                    if lower.ends_with(".pdb") {
+                        overview.pdb_files.push(name.to_string());
+                    } else if lower.ends_with(".gro") {
                         overview.gro_files.push(name.to_string());
                     } else if lower.ends_with(".top") {
                         overview.top_files.push(name.to_string());
+                    } else if lower.ends_with(".itp") {
+                        overview.itp_files.push(name.to_string());
                     } else if lower.ends_with(".mdp") {
                         overview.mdp_files.push(name.to_string());
+                    } else if lower.ends_with(".tpr") {
+                        overview.tpr_files.push(name.to_string());
+                    } else if lower.ends_with(".xtc") || lower.ends_with(".trr") {
+                        overview.xtc_files.push(name.to_string());
+                    } else if lower.ends_with(".edr") {
+                        overview.edr_files.push(name.to_string());
                     } else if lower.ends_with(".ndx") {
                         overview.ndx_files.push(name.to_string());
                     } else if lower.ends_with(".xvg") {
@@ -95,9 +116,14 @@ fn inspect_workspace(workspace_dir: String) -> WorkspaceOverview {
                 }
             }
         }
+        overview.pdb_files.sort();
         overview.gro_files.sort();
         overview.top_files.sort();
+        overview.itp_files.sort();
         overview.mdp_files.sort();
+        overview.tpr_files.sort();
+        overview.xtc_files.sort();
+        overview.edr_files.sort();
         overview.ndx_files.sort();
         overview.xvg_files.sort();
         overview.log_files.sort();
@@ -108,6 +134,15 @@ fn inspect_workspace(workspace_dir: String) -> WorkspaceOverview {
 #[tauri::command]
 fn parse_gro_preview_cmd(gro_path: String, max_atoms: Option<usize>) -> Result<GroPreview, String> {
     parse_gro_preview(Path::new(&gro_path), max_atoms.unwrap_or(6000)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_structure_3d_cmd(
+    path: String,
+    max_solvent_atoms: Option<usize>,
+) -> Result<Structure3DData, String> {
+    load_structure_for_3d(Path::new(&path), max_solvent_atoms.unwrap_or(4500))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -404,6 +439,16 @@ async fn pick_file(
     dialog.pick_file().await.map(|handle| handle.path().display().to_string())
 }
 
+#[tauri::command]
+fn write_file_cmd(path: String, content: String) -> Result<(), String> {
+    std::fs::write(&path, content).map_err(|e| format!("写入文件失败 {path}: {e}"))
+}
+
+#[tauri::command]
+fn read_file_cmd(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败 {path}: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state_dir = std::env::var_os("LOCALAPPDATA")
@@ -416,6 +461,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             inspect_workspace,
             parse_gro_preview_cmd,
+            load_structure_3d_cmd,
             parse_xvg_cmd,
             validate_gro_cmd,
             validate_log_cmd,
@@ -437,6 +483,8 @@ pub fn run() {
             get_mcp_client_config_cmd,
             pick_folder,
             pick_file,
+            write_file_cmd,
+            read_file_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

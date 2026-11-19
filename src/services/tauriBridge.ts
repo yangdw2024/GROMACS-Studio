@@ -8,6 +8,7 @@ import type {
   SlurmJobConfig,
   SolventDeleteResult,
   SolventDeleteStrategy,
+  Structure3DData,
   ValidationResult,
   WorkspaceOverview,
   XvgData,
@@ -22,17 +23,73 @@ export async function inspectWorkspace(workspaceDir: string): Promise<WorkspaceO
     return {
       workspace_dir: workspaceDir,
       exists: true,
-      gro_files: ["em.gro", "nvt.gro", "npt.gro", "md.gro", "sa_loop_1.gro"],
-      top_files: ["topol.top", "sa_loop_1.top"],
-      mdp_files: ["em.mdp", "nvt.mdp", "npt.mdp", "md.mdp"],
+      pdb_files: ["protein.pdb"],
+      gro_files: ["processed.gro", "newbox.gro", "solv.gro", "ions.gro", "em.gro", "nvt.gro", "npt.gro", "md.gro"],
+      top_files: ["topol.top"],
+      itp_files: ["posre.itp"],
+      mdp_files: ["ions.mdp", "em.mdp", "nvt.mdp", "npt.mdp", "md.mdp"],
+      tpr_files: ["em.tpr", "nvt.tpr", "npt.tpr", "md.tpr"],
+      xtc_files: ["md.xtc", "md_center.xtc"],
+      edr_files: ["em.edr", "nvt.edr", "npt.edr", "md.edr"],
       ndx_files: ["index.ndx"],
-      xvg_files: ["rmsd.xvg", "gyrate.xvg", "energy.xvg"],
-      log_files: ["md.log"],
-      next_sa_loop: 2,
-      last_completed_sa_loop: 1,
+      xvg_files: ["potential.xvg", "temperature.xvg", "rmsd.xvg", "gyrate.xvg"],
+      log_files: ["em.log", "md.log"],
+      next_sa_loop: 1,
+      last_completed_sa_loop: null,
     };
   }
   return invoke("inspect_workspace", { workspaceDir });
+}
+
+const DEMO_DIPEPTIDE_PDB = `TITLE     ALA-ALA Dipeptide Solvated Box (Preview)
+CRYST1   25.600   25.600   25.600  90.00  90.00  90.00 P 1           1
+ATOM      1  N   ALA A   1      10.200  11.400  12.100  1.00  0.00           N
+ATOM      2  CA  ALA A   1      11.658  11.400  12.100  1.00  0.00           C
+ATOM      3  C   ALA A   1      12.209  12.820  12.100  1.00  0.00           C
+ATOM      4  O   ALA A   1      11.440  13.781  12.100  1.00  0.00           O
+ATOM      5  CB  ALA A   1      12.136  10.640  13.308  1.00  0.00           C
+ATOM      6  N   ALA A   2      13.520  12.950  12.100  1.00  0.00           N
+ATOM      7  CA  ALA A   2      14.180  14.250  12.100  1.00  0.00           C
+ATOM      8  C   ALA A   2      15.690  14.150  12.100  1.00  0.00           C
+ATOM      9  O   ALA A   2      16.250  13.050  12.100  1.00  0.00           O
+ATOM     10  CB  ALA A   2      13.750  15.080  13.300  1.00  0.00           C
+HETATM   11  OW  SOL W   3       6.500   8.200   6.000  1.00  0.00           O
+HETATM   12  HW1 SOL W   3       7.250   8.700   6.300  1.00  0.00           H
+HETATM   13  HW2 SOL W   3       5.800   8.800   5.800  1.00  0.00           H
+HETATM   14  OW  SOL W   4      18.500  17.200  19.000  1.00  0.00           O
+HETATM   15  HW1 SOL W   4      19.200  17.700  19.300  1.00  0.00           H
+HETATM   16  HW2 SOL W   4      17.900  17.800  18.600  1.00  0.00           H
+HETATM   17  NA  NA  W   5      19.200   7.500  15.400  1.00  0.00          Na
+HETATM   18  CL  CL  W   6       7.100  18.400  10.200  1.00  0.00          Cl
+END
+`;
+
+export async function loadStructure3D(
+  path: string,
+  maxSolventAtoms = 4500
+): Promise<Structure3DData> {
+  if (!isTauriRuntime()) {
+    return {
+      file_name: path.split(/[/\\]/).pop() || "md.gro",
+      format: "gro",
+      title: "ALA-ALA Dipeptide (Browser Preview)",
+      total_atoms: 18,
+      shown_atoms: 18,
+      solute_atoms: 10,
+      solvent_atoms: 8,
+      box_dims: [2.56, 2.56, 2.56],
+      z_min: 0.58,
+      z_max: 1.93,
+      residue_counts: [
+        ["ALA", 10],
+        ["SOL", 6],
+        ["NA", 1],
+        ["CL", 1],
+      ],
+      pdb_data: DEMO_DIPEPTIDE_PDB,
+    };
+  }
+  return invoke("load_structure_3d_cmd", { path, maxSolventAtoms });
 }
 
 export async function parseGroPreview(groPath: string, maxAtoms = 6000): Promise<GroPreview> {

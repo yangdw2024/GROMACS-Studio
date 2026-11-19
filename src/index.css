@@ -1,26 +1,347 @@
 @import "tailwindcss";
+@import "dockview-react/dist/styles/dockview.css";
 
-:root {
-  color-scheme: dark;
-}
+/* ═══════════════════════════════════════════════════════════════════════════
+   GROMACS Studio Design System — 3 Scientific Workbench Themes
+   Themes: light (Lab Light), graphite (Graphite Dark), midnight (Midnight Slate)
+   ═══════════════════════════════════════════════════════════════════════════ */
 
-.theme-light {
+:root,
+[data-theme="light"] {
   color-scheme: light;
+  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", "Consolas", monospace;
+
+  --bg-canvas: #eef1f5;
+  --bg-panel: #ffffff;
+  --bg-subtle: #f6f8fa;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-hover: #edf2f7;
+  --bg-active: #e6effd;
+  --bg-code: #f4f6f9;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-focus: #2563eb;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-inverse: #ffffff;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-border: rgba(37, 99, 235, 0.35);
+
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.1);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+[data-theme="graphite"] {
+  color-scheme: dark;
+  --bg-canvas: #121418;
+  --bg-panel: #191c22;
+  --bg-subtle: #20242c;
+  --bg-elevated: #232831;
+  --bg-input: #14171c;
+  --bg-hover: #282d38;
+  --bg-active: #25334a;
+  --bg-code: #111419;
+
+  --border-subtle: #2b303b;
+  --border-strong: #3b4252;
+  --border-focus: #3b82f6;
+
+  --text-primary: #eceff4;
+  --text-secondary: #a8b2c3;
+  --text-muted: #7b8496;
+  --text-inverse: #ffffff;
+
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-border: rgba(59, 130, 246, 0.4);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
-body {
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg-canvas: #0b1120;
+  --bg-panel: #11192c;
+  --bg-subtle: #162038;
+  --bg-elevated: #1b2744;
+  --bg-input: #0d1424;
+  --bg-hover: #1e2c4a;
+  --bg-active: #1a3358;
+  --bg-code: #090f1d;
+
+  --border-subtle: #22304d;
+  --border-strong: #32456b;
+  --border-focus: #38bdf8;
+
+  --text-primary: #e6edf7;
+  --text-secondary: #9fb0cc;
+  --text-muted: #6f82a3;
+  --text-inverse: #06101f;
+
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --accent-border: rgba(56, 189, 248, 0.42);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.15);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, 0.15);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
   margin: 0;
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  padding: 0;
   overflow: hidden;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
 }
 
 code,
 pre,
 .font-mono {
-  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Dockview Theme Integration (Zero Dead Panels, Seamless Styling) ────── */
+.gmx-dockview {
+  --dv-paneview-header-border-color: var(--border-subtle);
+  --dv-tabs-and-actions-container-background-color: var(--bg-subtle);
+  --dv-tabs-and-actions-container-height: 34px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-panel);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-panel);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-tab-divider-color: var(--border-subtle);
+  --dv-group-view-background-color: var(--bg-panel);
+  --dv-separator-border: var(--border-subtle);
+  --dv-drag-over-background-color: var(--accent-soft);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-floating-box-shadow: var(--shadow-md);
+  --dv-icon-hover-background-color: var(--bg-hover);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--accent);
+}
+
+.gmx-dockview .dv-tab {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 10px;
+  border-top: 2px solid transparent;
+}
+
+.gmx-dockview .dv-tab.dv-active-tab {
+  border-top-color: var(--accent);
+  font-weight: 600;
+}
+
+.gmx-dockview .dv-groupview {
+  background-color: var(--bg-panel);
+}
+
+.gmx-dockview .dv-resize-container {
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+
+/* ── Container-Query Aware Panel Wrapper (Prevents Squish/Overlap Forever) ─ */
+.gmx-panel {
+  container-type: inline-size;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+}
+
+.gmx-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+@container (min-width: 580px) {
+  .gmx-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.gmx-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@container (min-width: 460px) {
+  .gmx-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 720px) {
+  .gmx-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.gmx-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.gmx-master-detail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+@container (min-width: 760px) {
+  .gmx-master-detail {
+    flex-direction: row;
+  }
+  .gmx-master-rail {
+    width: 224px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: none !important;
+    overflow-y: auto;
+  }
+}
+
+.gmx-master-rail {
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-subtle);
+}
+
+/* ── Reusable Semantic Controls ─────────────────────────────────────────── */
+.gmx-section {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.gmx-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.gmx-input,
+.gmx-select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.gmx-input:focus,
+.gmx-select:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.gmx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.gmx-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.gmx-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gmx-btn-primary {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-inverse);
+  font-weight: 600;
+}
+
+.gmx-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.gmx-btn-sm {
+  height: 27px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+/* Custom sleek scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }

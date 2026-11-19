@@ -1,5 +1,5 @@
 export type Language = "zh" | "en";
-export type ThemeMode = "dark" | "light";
+export type ThemeMode = "light" | "graphite" | "midnight";
 
 export type TabId =
   | "md"
@@ -98,12 +98,32 @@ export interface XvgData {
   series: XvgSeries[];
 }
 
+export interface Structure3DData {
+  file_name: string;
+  format: string;
+  title: string;
+  total_atoms: number;
+  shown_atoms: number;
+  solute_atoms: number;
+  solvent_atoms: number;
+  box_dims: [number, number, number];
+  z_min: number;
+  z_max: number;
+  residue_counts: [string, number][];
+  pdb_data: string;
+}
+
 export interface WorkspaceOverview {
   workspace_dir: string;
   exists: boolean;
+  pdb_files: string[];
   gro_files: string[];
   top_files: string[];
+  itp_files: string[];
   mdp_files: string[];
+  tpr_files: string[];
+  xtc_files: string[];
+  edr_files: string[];
   ndx_files: string[];
   xvg_files: string[];
   log_files: string[];

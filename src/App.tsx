@@ -83,7 +83,7 @@ export const App: React.FC = () => {
   const [lang, setLang] = useState<Language>("zh");
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [activeTab, setActiveTab] = useState<TabId>("md");
-  const [workDir, setWorkDir] = useState("D:/YDW/GROMACS-Studio/demo_run");
+  const [workDir, setWorkDir] = useState("D:/YDW/GROMACS-Studio/demo_run/full_e2e_test");
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
   const [groPreview, setGroPreview] = useState<GroPreview | null>(null);
   const [zSliceRatio, setZSliceRatio] = useState(0.65);
@@ -95,11 +95,11 @@ export const App: React.FC = () => {
   const submitting = useRef(false);
 
   // 1. 滑动窗口尺寸与折叠状态 (Draggable Resizable Splitter State)
-  const [sidebarWidth, setSidebarWidth] = useState(210);
+  const [sidebarWidth, setSidebarWidth] = useState(192);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [viewportWidth, setViewportWidth] = useState(340);
-  const [viewportCollapsed, setViewportCollapsed] = useState(false);
-  const [terminalHeight, setTerminalHeight] = useState(190);
+  const [viewportWidth, setViewportWidth] = useState(360);
+  const [viewportCollapsed, setViewportCollapsed] = useState(true);
+  const [terminalHeight, setTerminalHeight] = useState(180);
   const [terminalCollapsed, setTerminalCollapsed] = useState(false);
   const [draggingSplitter, setDraggingSplitter] = useState<
     "sidebar" | "viewport" | "terminal" | null

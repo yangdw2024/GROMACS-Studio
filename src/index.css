@@ -160,8 +160,31 @@ pre,
   --dv-drag-over-border-color: var(--accent);
   --dv-floating-box-shadow: var(--shadow-md);
   --dv-icon-hover-background-color: var(--bg-hover);
-  --dv-sash-color: transparent;
+  --dv-sash-color: var(--border-subtle);
   --dv-active-sash-color: var(--accent);
+  --dv-sash-size: 8px;
+}
+
+/* ── Dockview Resizable Divider Sashes (High-contrast, easy to grab in all directions) ─ */
+.gmx-dockview .dv-sash {
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  z-index: 20;
+}
+
+.gmx-dockview .dv-sash.dv-sash-vertical {
+  background-color: var(--border-subtle);
+  cursor: col-resize;
+}
+
+.gmx-dockview .dv-sash.dv-sash-horizontal {
+  background-color: var(--border-subtle);
+  cursor: row-resize;
+}
+
+.gmx-dockview .dv-sash:hover,
+.gmx-dockview .dv-sash:active {
+  background-color: var(--accent) !important;
+  box-shadow: 0 0 8px var(--accent-border);
 }
 
 .gmx-dockview .dv-tab {
@@ -245,11 +268,17 @@ pre,
     flex-direction: row;
   }
   .gmx-master-rail {
-    width: 224px;
+    width: 228px;
     flex-shrink: 0;
     border-right: 1px solid var(--border-subtle);
     border-bottom: none !important;
     overflow-y: auto;
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .gmx-master-rail.collapsed {
+    width: 50px;
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }
 

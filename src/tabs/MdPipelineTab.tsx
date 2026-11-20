@@ -6,9 +6,12 @@ import {
   Edit3,
   FileCode,
   Flame,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Sliders,
   Sparkles,
   Terminal,
@@ -23,6 +26,7 @@ import type {
 } from "../types/gromacs";
 import { buildMdpFile, deleteSolventSa, writeFile } from "../services/tauriBridge";
 import { FilePathInput } from "../components/FilePathInput";
+import { parseCommandLineToSpec } from "../utils/commandParser";
 
 export interface MdPipelineTabProps {
   lang: Language;
@@ -76,6 +80,8 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
   onOpenEditorFile,
 }) => {
   const [activeNav, setActiveNav] = useState<NavKey>("pdb2gmx");
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [userEditedCmds, setUserEditedCmds] = useState<Record<string, string>>({});
 
   // ── 1. 全局引擎与物理参数 ───────────────────────────────────────────────
   const [gmxBin, setGmxBin] = useState(
@@ -490,39 +496,120 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
     { key: "anneal", badge: "ANN", label: "升降温退火模拟", group: "高级流程" },
   ];
 
-  const renderCmdBox = (specs: CommandSpec[]) => (
-    <div
-      className="rounded-lg p-3 font-mono text-[11.5px] space-y-1.5"
-      style={{
-        backgroundColor: "var(--bg-code)",
-        border: "1px solid var(--border-subtle)",
-      }}
-    >
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="flex items-center gap-1.5 font-sans font-medium" style={{ color: "var(--text-secondary)" }}>
-          <Terminal className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-          实时命令预览
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            navigator.clipboard?.writeText(specs.map(formatCmdPreview).join("\n"));
-            onLog("system", "已复制命令到剪贴板");
-          }}
-          className="gmx-btn gmx-btn-sm h-6 px-2"
-        >
-          <Copy className="w-3 h-3" />
-          复制
-        </button>
-      </div>
-      {specs.map((s, idx) => (
-        <div key={idx} className="break-all leading-relaxed" style={{ color: "var(--text-primary)" }}>
-          <span style={{ color: "var(--accent)" }}>$ </span>
-          {formatCmdPreview(s)}
+  const getActiveSpecs = (stageKey: string, defaultSpecs: CommandSpec[]): CommandSpec[] => {
+    const custom = userEditedCmds[stageKey];
+    if (custom === undefined || custom.trim() === "") return defaultSpecs;
+    const lines = custom
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith("#"));
+    if (lines.length === 0) return defaultSpecs;
+    return lines.map((line, idx) =>
+      parseCommandLineToSpec(line, `${stageKey} (自定义指令 #${idx + 1})`, gmxBin)
+    );
+  };
+
+  const renderEditableCmdBox = (
+    stageKey: string,
+    defaultSpecs: CommandSpec[],
+    titleLabel?: string
+  ) => {
+    const defaultText = defaultSpecs.map(formatCmdPreview).join("\n");
+    const currentText =
+      userEditedCmds[stageKey] !== undefined ? userEditedCmds[stageKey] : defaultText;
+    const isCustomized =
+      userEditedCmds[stageKey] !== undefined && userEditedCmds[stageKey] !== defaultText;
+
+    const activeSpecs = getActiveSpecs(stageKey, defaultSpecs);
+
+    return (
+      <div
+        className="rounded-xl p-3 font-mono text-[11.5px] space-y-2 transition"
+        style={{
+          backgroundColor: "var(--bg-code)",
+          border: isCustomized ? "1px solid var(--accent)" : "1px solid var(--border-subtle)",
+          boxShadow: isCustomized ? "0 0 0 1px var(--accent-border)" : "none",
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 font-sans font-medium">
+            <Terminal className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+            <span style={{ color: "var(--text-primary)" }}>实时命令行控制台 (支持自由手动更改)</span>
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded font-mono font-normal"
+              style={{
+                backgroundColor: isCustomized ? "var(--warn-soft)" : "var(--accent-soft)",
+                color: isCustomized ? "var(--warn)" : "var(--accent)",
+              }}
+            >
+              {isCustomized ? "● 已手动自定义" : "联动生成中"}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {isCustomized && (
+              <button
+                type="button"
+                onClick={() =>
+                  setUserEditedCmds((prev) => {
+                    const copy = { ...prev };
+                    delete copy[stageKey];
+                    return copy;
+                  })
+                }
+                title="清除手动输入，还原为表单自动联动生成的默认命令"
+                className="gmx-btn gmx-btn-sm h-6 px-2 text-[11px]"
+              >
+                <RotateCcw className="w-3 h-3" />
+                还原默认联动
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(currentText);
+                onLog("system", `已复制 ${titleLabel || stageKey} 命令行至剪贴板`);
+              }}
+              className="gmx-btn gmx-btn-sm h-6 px-2 text-[11px]"
+            >
+              <Copy className="w-3 h-3" />
+              复制
+            </button>
+          </div>
         </div>
-      ))}
-    </div>
-  );
+
+        <div className="relative">
+          <textarea
+            value={currentText}
+            onChange={(e) =>
+              setUserEditedCmds((prev) => ({ ...prev, [stageKey]: e.target.value }))
+            }
+            rows={Math.min(6, Math.max(2, currentText.split("\n").length))}
+            placeholder="在此直接输入或编辑 GROMACS 命令..."
+            className="w-full font-mono text-[11.5px] p-2.5 rounded-lg outline-none leading-relaxed transition resize-y"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              color: "var(--text-primary)",
+              border: "1px solid var(--border-strong)",
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+          <span className="font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
+            💡 提示：可任意增减参数（如 -v, -maxwarn 1, -nb gpu, -nt 8），点击右侧直接运行修改后的命令
+          </span>
+          <button
+            type="button"
+            onClick={() => executeWithAudit(titleLabel || stageKey, activeSpecs)}
+            className="gmx-btn gmx-btn-sm gmx-btn-primary ml-auto"
+          >
+            <Play className="w-3 h-3 fill-current" />
+            立即执行此命令行
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const renderSimStage = (opts: {
     title: string;
@@ -632,18 +719,42 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
           </div>
         </div>
 
-        {renderCmdBox(opts.specs)}
+        {renderEditableCmdBox(opts.mdpKind, opts.specs, opts.title)}
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => executeWithAudit(`${opts.title} grompp`, [gromppSpec])} className="gmx-btn">
+          <button
+            type="button"
+            onClick={() =>
+              executeWithAudit(
+                `${opts.title} grompp`,
+                [getActiveSpecs(opts.mdpKind, opts.specs)[0] || gromppSpec]
+              )
+            }
+            className="gmx-btn"
+          >
             <FileCode className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
             1. 仅运行 grompp
           </button>
-          <button type="button" onClick={() => executeWithAudit(`${opts.title} mdrun`, [mdrunSpec])} className="gmx-btn">
+          <button
+            type="button"
+            onClick={() =>
+              executeWithAudit(
+                `${opts.title} mdrun`,
+                [getActiveSpecs(opts.mdpKind, opts.specs)[1] || mdrunSpec]
+              )
+            }
+            className="gmx-btn"
+          >
             <Play className="w-3.5 h-3.5" style={{ color: "var(--ok)" }} />
             2. 仅运行 mdrun
           </button>
-          <button type="button" onClick={() => executeWithAudit(opts.title, opts.specs)} className="gmx-btn gmx-btn-primary ml-auto">
+          <button
+            type="button"
+            onClick={() =>
+              executeWithAudit(opts.title, getActiveSpecs(opts.mdpKind, opts.specs))
+            }
+            className="gmx-btn gmx-btn-primary ml-auto"
+          >
             <Zap className="w-3.5 h-3.5" />
             连续运行 (grompp → mdrun)
           </button>
@@ -655,28 +766,79 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
   return (
     <div className="gmx-panel">
       <div className="gmx-master-detail">
-        {/* Left Navigation Rail (Master) */}
-        <aside className="gmx-master-rail p-2.5 flex flex-col gap-3">
+        {/* Left Navigation Rail (Master) - 支持一键折叠/展开，100% 避免挤压 */}
+        <aside
+          className={`gmx-master-rail p-2 flex flex-col gap-2.5 transition-all select-none ${
+            railCollapsed ? "collapsed" : ""
+          }`}
+        >
           <div className="space-y-1.5">
             <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--text-muted)" }}>
-                MD 12 步工作流
-              </span>
-              <span
-                className="text-[10.5px] font-mono px-1.5 py-0.5 rounded"
-                style={{
-                  backgroundColor: maxwarn === 0 ? "var(--ok-soft)" : "var(--warn-soft)",
-                  color: maxwarn === 0 ? "var(--ok)" : "var(--warn)",
-                }}
+              {!railCollapsed && (
+                <div className="flex items-center gap-1.5 truncate">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wide truncate"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    MD 12 步流程
+                  </span>
+                  <span
+                    className="text-[10px] font-mono px-1 py-0.2 rounded"
+                    style={{
+                      backgroundColor: maxwarn === 0 ? "var(--ok-soft)" : "var(--warn-soft)",
+                      color: maxwarn === 0 ? "var(--ok)" : "var(--warn)",
+                    }}
+                  >
+                    mw={maxwarn}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setRailCollapsed((v) => !v)}
+                title={railCollapsed ? "展开步骤导航栏" : "折叠步骤导航栏（让出 100% 宽度给右侧表单）"}
+                className={`p-1 rounded hover:bg-[var(--bg-hover)] transition ${
+                  railCollapsed ? "mx-auto" : "ml-auto"
+                }`}
+                style={{ color: "var(--text-secondary)" }}
               >
-                mw={maxwarn}
-              </span>
+                {railCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
             </div>
 
             <div className="flex flex-row flex-wrap gap-1 [@container(min-width:760px)]:flex-col">
               {navItems.map((item) => {
                 const active = activeNav === item.key;
                 const ready = item.checkFile && !item.skipped && hasFile(item.checkFile);
+
+                if (railCollapsed) {
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setActiveNav(item.key)}
+                      title={`${item.badge}: ${item.label}`}
+                      className="relative w-8 h-8 rounded-lg flex items-center justify-center font-mono text-[11px] font-semibold transition mx-auto my-0.5"
+                      style={{
+                        backgroundColor: active ? "var(--accent)" : "transparent",
+                        color: active ? "var(--text-inverse)" : "var(--text-secondary)",
+                      }}
+                    >
+                      {item.badge}
+                      {ready && (
+                        <span
+                          className="absolute top-1 right-1 w-2 h-2 rounded-full border border-[var(--bg-subtle)]"
+                          style={{ backgroundColor: "var(--ok)" }}
+                        />
+                      )}
+                    </button>
+                  );
+                }
+
                 return (
                   <button
                     key={item.key}
@@ -717,31 +879,66 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
           </div>
 
           {/* Pipeline-wide quick actions */}
-          <div className="mt-auto pt-2.5 space-y-1.5" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-            <button type="button" onClick={syncChainFilenames} className="gmx-btn gmx-btn-sm w-full justify-start">
-              <RefreshCw className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-              联动同步上下游文件名
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const cmds = assembleFullPipeline();
-                onDryRunResult(cmds);
-                onLog("system", `已生成完整流水线 Dry-Run (${cmds.length} 条命令)`);
-              }}
-              className="gmx-btn gmx-btn-sm w-full justify-start"
-            >
-              <Terminal className="w-3.5 h-3.5" style={{ color: "var(--text-secondary)" }} />
-              Dry-Run 预览全流程
-            </button>
-            <button
-              type="button"
-              onClick={() => executeWithAudit("完整 MD 流水线", assembleFullPipeline())}
-              className="gmx-btn gmx-btn-sm gmx-btn-primary w-full justify-center"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              一键运行未跳过步骤
-            </button>
+          <div className="mt-auto pt-2 space-y-1" style={{ borderTop: "1px solid var(--border-subtle)" }}>
+            {railCollapsed ? (
+              <div className="flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={syncChainFilenames}
+                  title="联动同步上下游文件名"
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)]"
+                >
+                  <RefreshCw className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cmds = assembleFullPipeline();
+                    onDryRunResult(cmds);
+                    onLog("system", `已生成完整流水线 Dry-Run (${cmds.length} 条命令)`);
+                  }}
+                  title="Dry-Run 预览全流程"
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)]"
+                >
+                  <Terminal className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeWithAudit("完整 MD 流水线", assembleFullPipeline())}
+                  title="一键运行未跳过步骤"
+                  className="p-1.5 rounded bg-[var(--accent)] text-white hover:opacity-90"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                </button>
+              </div>
+            ) : (
+              <>
+                <button type="button" onClick={syncChainFilenames} className="gmx-btn gmx-btn-sm w-full justify-start">
+                  <RefreshCw className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                  联动同步上下游文件名
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cmds = assembleFullPipeline();
+                    onDryRunResult(cmds);
+                    onLog("system", `已生成完整流水线 Dry-Run (${cmds.length} 条命令)`);
+                  }}
+                  className="gmx-btn gmx-btn-sm w-full justify-start"
+                >
+                  <Terminal className="w-3.5 h-3.5" style={{ color: "var(--text-secondary)" }} />
+                  Dry-Run 预览全流程
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executeWithAudit("完整 MD 流水线", assembleFullPipeline())}
+                  className="gmx-btn gmx-btn-sm gmx-btn-primary w-full justify-center"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  一键运行未跳过步骤
+                </button>
+              </>
+            )}
           </div>
         </aside>
 
@@ -901,9 +1098,9 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
                       </label>
                     </div>
                   </div>
-                  {renderCmdBox([buildStep1Spec()])}
+                  {renderEditableCmdBox("pdb2gmx", [buildStep1Spec()], "Step 1: pdb2gmx")}
                   <div className="flex justify-end">
-                    <button type="button" onClick={() => executeWithAudit("Step 1: pdb2gmx", [buildStep1Spec()])} className="gmx-btn gmx-btn-primary">
+                    <button type="button" onClick={() => executeWithAudit("Step 1: pdb2gmx", getActiveSpecs("pdb2gmx", [buildStep1Spec()]))} className="gmx-btn gmx-btn-primary">
                       <Play className="w-3.5 h-3.5" />
                       运行 Step 1 (pdb2gmx)
                     </button>
@@ -977,9 +1174,9 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
                   </div>
                 </div>
               </div>
-              {renderCmdBox([buildStep2Spec()])}
+              {renderEditableCmdBox("editconf", [buildStep2Spec()], "Step 2: editconf")}
               <div className="flex justify-end">
-                <button type="button" disabled={skipEditconf} onClick={() => executeWithAudit("Step 2: editconf", [buildStep2Spec()])} className="gmx-btn gmx-btn-primary">
+                <button type="button" disabled={skipEditconf} onClick={() => executeWithAudit("Step 2: editconf", getActiveSpecs("editconf", [buildStep2Spec()]))} className="gmx-btn gmx-btn-primary">
                   <Play className="w-3.5 h-3.5" />
                   运行 Step 2 (editconf)
                 </button>
@@ -1010,9 +1207,9 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
                   <FilePathInput label="同步更新拓扑 (.top)" flagHint="-p" value={s3Top} onChange={setS3Top} extensions={["top"]} workDir={workDir} existingFiles={overview?.top_files} />
                 </div>
               </div>
-              {renderCmdBox([buildStep3Spec()])}
+              {renderEditableCmdBox("solvate", [buildStep3Spec()], "Step 3: solvate")}
               <div className="flex justify-end">
-                <button type="button" disabled={skipSolvate} onClick={() => executeWithAudit("Step 3: solvate", [buildStep3Spec()])} className="gmx-btn gmx-btn-primary">
+                <button type="button" disabled={skipSolvate} onClick={() => executeWithAudit("Step 3: solvate", getActiveSpecs("solvate", [buildStep3Spec()]))} className="gmx-btn gmx-btn-primary">
                   <Play className="w-3.5 h-3.5" />
                   运行 Step 3 (solvate)
                 </button>
@@ -1077,9 +1274,9 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
                   </label>
                 </div>
               </div>
-              {renderCmdBox(buildStep4Specs())}
+              {renderEditableCmdBox("genion", buildStep4Specs(), "Step 4: genion")}
               <div className="flex justify-end">
-                <button type="button" disabled={skipGenion} onClick={() => executeWithAudit("Step 4: genion", buildStep4Specs())} className="gmx-btn gmx-btn-primary">
+                <button type="button" disabled={skipGenion} onClick={() => executeWithAudit("Step 4: genion", getActiveSpecs("genion", buildStep4Specs()))} className="gmx-btn gmx-btn-primary">
                   <Play className="w-3.5 h-3.5" />
                   运行 Step 4 (grompp + genion)
                 </button>

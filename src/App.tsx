@@ -65,6 +65,7 @@ import { MoleculeViewport3D } from "./panels/MoleculeViewport3D";
 import { XvgAnalyzerPanel } from "./panels/XvgAnalyzerPanel";
 import { CodeEditorPanel } from "./panels/CodeEditorPanel";
 import { TerminalJobsPanel } from "./panels/TerminalJobsPanel";
+import { GmxOmniCommandPanel } from "./panels/GmxOmniCommandPanel";
 
 type PresetId = "simulation" | "viewer3d" | "analysis" | "split";
 
@@ -74,6 +75,7 @@ type PanelId =
   | "viewer3d"
   | "xvg"
   | "editor"
+  | "omni"
   | "structure"
   | "trajectory"
   | "analysis"
@@ -89,6 +91,7 @@ const PANEL_CATALOG: Record<PanelId, { title: string; component: PanelId }> = {
   viewer3d: { title: "3D 分子视口", component: "viewer3d" },
   xvg: { title: "XVG 绘图分析", component: "xvg" },
   editor: { title: "MDP / 代码编辑器", component: "editor" },
+  omni: { title: "GROMACS 全命令库 (90+)", component: "omni" },
   structure: { title: "结构与拓扑工具", component: "structure" },
   trajectory: { title: "轨迹 PBC 预处理", component: "trajectory" },
   analysis: { title: "轨迹分析计算", component: "analysis" },
@@ -265,6 +268,18 @@ const PANEL_COMPONENTS: Record<PanelId, React.FC<IDockviewPanelProps>> = {
       />
     );
   },
+  omni: () => {
+    const s = useStudio();
+    return (
+      <GmxOmniCommandPanel
+        workDir={s.workDir}
+        gmxBin="D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
+        onExecuteCommands={s.handleExecuteCommands}
+        onLog={s.appendLog}
+        onRequestMaxwarnAudit={s.requestMaxwarnAudit}
+      />
+    );
+  },
   structure: () => {
     const s = useStudio();
     return (
@@ -367,6 +382,7 @@ function applyPresetLayout(api: DockviewApi, preset: PresetId) {
 
   if (preset === "simulation") {
     const main = add("md");
+    add("omni", { referencePanel: main });
     add("structure", { referencePanel: main });
     add("trajectory", { referencePanel: main });
     add("analysis", { referencePanel: main });
@@ -815,6 +831,16 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-1.5 shrink-0 relative">
             <button
               type="button"
+              onClick={() => openOrFocusPanel("omni")}
+              title="打开 GROMACS 90+ 官方全命令库与自定义命令行控制台"
+              className="gmx-btn gmx-btn-sm hidden md:inline-flex"
+            >
+              <Terminal className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+              全命令库 (90+)
+            </button>
+
+            <button
+              type="button"
               onClick={() => openOrFocusPanel("viewer3d", { floating: true })}
               title="将 3D 分子视口弹出为独立自由浮窗"
               className="gmx-btn gmx-btn-sm hidden md:inline-flex"
@@ -952,6 +978,14 @@ export const App: React.FC = () => {
             >
               <Terminal className="w-3 h-3" />
               终端
+            </button>
+            <button
+              type="button"
+              onClick={() => openOrFocusPanel("omni")}
+              className="hover:underline flex items-center gap-1"
+            >
+              <Terminal className="w-3 h-3" />
+              全命令库
             </button>
             <button
               type="button"

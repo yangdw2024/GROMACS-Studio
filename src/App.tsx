@@ -44,7 +44,6 @@ import {
   getJobStatus,
   inspectWorkspace,
   isTauriRuntime,
-  pickFolder,
   recordMaxwarnOverride,
   submitJob,
   type JobSnapshot,
@@ -66,6 +65,7 @@ import { XvgAnalyzerPanel } from "./panels/XvgAnalyzerPanel";
 import { CodeEditorPanel } from "./panels/CodeEditorPanel";
 import { TerminalJobsPanel } from "./panels/TerminalJobsPanel";
 import { GmxOmniCommandPanel } from "./panels/GmxOmniCommandPanel";
+import { WorkspaceFolderModal } from "./components/WorkspaceFolderModal";
 
 type PresetId = "simulation" | "viewer3d" | "analysis" | "split";
 
@@ -164,8 +164,32 @@ const GroupHeaderActions: React.FC<IDockviewHeaderActionsProps> = (props) => {
   };
 
   const handleToggleMaximize = () => {
-    if (props.group.api.isMaximized()) {
-      props.group.api.exitMaximized();
+    // 浮窗模式下点击全屏
+    if (props.group.api.location.type === "floating") {
+      const g = props.group;
+      const isCustomMax = (g as any)._customMaximized;
+      if (isCustomMax) {
+        g.api.setSize({ width: 780, height: 540 });
+        (g as any)._customMaximized = false;
+        setMaximized(false);
+      } else {
+        g.api.setSize({
+          width: Math.round(window.innerWidth * 0.94),
+          height: Math.round(window.innerHeight * 0.86),
+        });
+        (g as any)._customMaximized = true;
+        setMaximized(true);
+      }
+      return;
+    }
+
+    // 普通网格分屏模式下切换最大化/还原
+    if (props.containerApi.hasMaximizedGroup?.() || props.group.api.isMaximized()) {
+      try {
+        props.containerApi.exitMaximizedGroup?.();
+      } catch {
+        props.group.api.exitMaximized();
+      }
     } else {
       props.group.api.maximize();
     }
@@ -447,6 +471,7 @@ export const App: React.FC = () => {
 
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
   const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [auditModal, setAuditModal] = useState<{
     open: boolean;
@@ -555,31 +580,63 @@ export const App: React.FC = () => {
     (id: PanelId, opts?: { floating?: boolean }) => {
       const api = dockApiRef.current;
       if (!api) return;
+
+      // 1. 若当前有任何分组处于全屏最大化，先退出最大化以确保目标面板在屏幕上可见
+      if (api.hasMaximizedGroup?.()) {
+        try {
+          api.exitMaximizedGroup?.();
+        } catch {}
+      }
+
       const existing = api.getPanel(id);
       if (existing) {
-        existing.api.setActive();
-        if (opts?.floating) {
+        try {
+          existing.group?.api.setActive();
+          existing.api.setActive();
+        } catch {}
+
+        if (opts?.floating && existing.group?.api.location.type !== "floating") {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
           api.addFloatingGroup(existing, {
-            width: Math.min(920, Math.round(window.innerWidth * 0.65)),
-            height: Math.min(640, Math.round(window.innerHeight * 0.7)),
-            x: Math.round(window.innerWidth * 0.18),
-            y: Math.round(window.innerHeight * 0.12),
+            width: Math.min(940, Math.round(vw * 0.7)),
+            height: Math.min(680, Math.round(vh * 0.75)),
+            x: Math.round(vw * 0.15),
+            y: Math.round(vh * 0.12),
           });
         }
         return;
       }
+
+      // 2. 若面板尚不存在，附着在主工作区参考面板后挂载
+      const refPanel =
+        api.getPanel("md") ||
+        api.getPanel("omni") ||
+        api.getPanel("viewer3d") ||
+        api.getPanel("editor") ||
+        api.panels[0];
+
       const panel = api.addPanel({
         id,
         component: id,
         title: PANEL_CATALOG[id].title,
+        position: refPanel ? { referencePanel: refPanel } : undefined,
       });
+
       if (opts?.floating) {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
         api.addFloatingGroup(panel, {
-          width: Math.min(920, Math.round(window.innerWidth * 0.65)),
-          height: Math.min(640, Math.round(window.innerHeight * 0.7)),
-          x: Math.round(window.innerWidth * 0.18),
-          y: Math.round(window.innerHeight * 0.12),
+          width: Math.min(940, Math.round(vw * 0.7)),
+          height: Math.min(680, Math.round(vh * 0.75)),
+          x: Math.round(vw * 0.15),
+          y: Math.round(vh * 0.12),
         });
+      } else {
+        try {
+          panel.group?.api.setActive();
+          panel.api.setActive();
+        } catch {}
       }
     },
     []
@@ -610,12 +667,8 @@ export const App: React.FC = () => {
   );
 
   const handlePickFolder = useCallback(async () => {
-    const picked = await pickFolder(workDir);
-    if (picked) {
-      setWorkDir(picked);
-      appendLog("system", `已切换工作目录: ${picked}`);
-    }
-  }, [workDir, appendLog]);
+    setFolderModalOpen(true);
+  }, []);
 
   const handleDryRun = useCallback(
     (cmds: CommandSpec[]) => {
@@ -833,7 +886,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => openOrFocusPanel("omni")}
               title="打开 GROMACS 90+ 官方全命令库与自定义命令行控制台"
-              className="gmx-btn gmx-btn-sm hidden md:inline-flex"
+              className="gmx-btn gmx-btn-sm inline-flex"
             >
               <Terminal className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
               全命令库 (90+)
@@ -1057,6 +1110,16 @@ export const App: React.FC = () => {
           }}
           onOpenServerModal={() => setServerModalOpen(true)}
           onToggleTheme={cycleTheme}
+        />
+
+        <WorkspaceFolderModal
+          open={folderModalOpen}
+          currentWorkDir={workDir}
+          onSelectWorkDir={(newDir) => {
+            setWorkDir(newDir);
+            appendLog("system", `已切换工作目录: ${newDir}`);
+          }}
+          onClose={() => setFolderModalOpen(false)}
         />
       </div>
     </StudioContext.Provider>

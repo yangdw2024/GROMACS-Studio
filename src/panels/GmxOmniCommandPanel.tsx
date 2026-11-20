@@ -169,26 +169,39 @@ export const GmxOmniCommandPanel: React.FC<GmxOmniCommandPanelProps> = ({
     const raw = customCommandLine.trim();
     if (!raw) return;
 
-    const spec = parseCommandLineToSpec(raw, `Custom: ${raw.slice(0, 30)}...`);
+    const lines = raw
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith("#"));
+
+    if (lines.length === 0) return;
+
+    const specs = lines.map((line, idx) =>
+      parseCommandLineToSpec(
+        line,
+        `Custom Command #${idx + 1}: ${line.slice(0, 30)}...`,
+        gmxBin
+      )
+    );
 
     // 检查 maxwarn 审计
-    const hasMaxwarn =
-      spec.args.includes("-maxwarn") &&
-      onRequestMaxwarnAudit &&
-      (() => {
-        const idx = spec.args.indexOf("-maxwarn");
-        const val = Number(spec.args[idx + 1]) || 0;
-        return val > 0 ? val : 0;
-      })();
+    const maxwarnVal = specs.reduce((max, s) => {
+      const idx = s.args.indexOf("-maxwarn");
+      if (idx !== -1) {
+        const val = Number(s.args[idx + 1]) || 0;
+        return Math.max(max, val);
+      }
+      return max;
+    }, 0);
 
     const doExecute = () => {
-      onExecuteCommands([spec]);
-      onLog("system", `执行自由命令行: ${raw}`);
+      onExecuteCommands(specs);
+      onLog("system", `执行自由命令行 (${specs.length} 步): ${raw}`);
       setHistory((prev) => [raw, ...prev.filter((h) => h !== raw)].slice(0, 20));
     };
 
-    if (hasMaxwarn) {
-      onRequestMaxwarnAudit(hasMaxwarn, doExecute);
+    if (maxwarnVal > 0 && onRequestMaxwarnAudit) {
+      onRequestMaxwarnAudit(maxwarnVal, doExecute);
     } else {
       doExecute();
     }

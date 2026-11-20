@@ -345,7 +345,7 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
         <select
           value={renderStyle}
           onChange={(e) => setRenderStyle(e.target.value as RenderStyle)}
-          className="gmx-select h-7 w-auto text-[11.5px]"
+          className="gmx-select gmx-select-inline h-7 text-[11.5px]"
           title="渲染样式"
         >
           <option value="ballstick">球棍 (Ball & Stick)</option>
@@ -358,7 +358,7 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
         <select
           value={colorScheme}
           onChange={(e) => setColorScheme(e.target.value as ColorScheme)}
-          className="gmx-select h-7 w-auto text-[11.5px]"
+          className="gmx-select gmx-select-inline h-7 text-[11.5px]"
           title="着色方案"
         >
           <option value="default">元素着色 (CPK)</option>
@@ -411,7 +411,7 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
         <select
           value={canvasBg}
           onChange={(e) => setCanvasBg(e.target.value as CanvasBg)}
-          className="gmx-select h-7 w-auto text-[11.5px]"
+          className="gmx-select gmx-select-inline h-7 text-[11.5px]"
           title="画布背景"
         >
           <option value="auto">背景: 跟随主题</option>

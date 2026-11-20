@@ -121,6 +121,8 @@
 html,
 body,
 #root {
+  position: fixed;
+  inset: 0;
   height: 100%;
   width: 100%;
   margin: 0;
@@ -315,6 +317,13 @@ pre,
   color: var(--text-primary);
   font-size: 12px;
   transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.gmx-select.w-auto,
+.w-auto.gmx-select,
+.gmx-select-inline {
+  width: auto !important;
+  min-width: 0 !important;
 }
 
 .gmx-input:focus,

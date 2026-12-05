@@ -136,7 +136,7 @@ To connect GROMACS Studio to Antigravity, Claude Desktop, or Cursor, add the fol
 {
   "mcpServers": {
     "gromacs-studio": {
-      "command": "D:/YDW/GROMACS-Studio/target/debug/gmx-mcp.exe",
+      "command": "<path-to-gromacs-studio>/target/debug/gmx-mcp.exe",
       "args": []
     }
   }

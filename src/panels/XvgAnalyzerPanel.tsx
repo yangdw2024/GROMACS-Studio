@@ -23,15 +23,42 @@ interface XvgAnalyzerPanelProps {
   onLog: (stream: "stdout" | "stderr" | "system", text: string) => void;
 }
 
-const PALETTE = [
-  "#2563eb",
-  "#dc2626",
-  "#059669",
-  "#d97706",
-  "#7c3aed",
-  "#0891b2",
-  "#db2777",
-];
+type PaletteId =
+  | "opv_binary"
+  | "opv_ternary"
+  | "nature_npg"
+  | "adv_mater"
+  | "jacs_acs"
+  | "science_aaas";
+
+const PUBLICATION_FONT = 'Arial, "Microsoft YaHei", "Microsoft YaHei UI", sans-serif';
+
+const SCIENTIFIC_PALETTES: Record<PaletteId, { label: string; colors: string[] }> = {
+  opv_binary: {
+    label: "OPV 二元体系",
+    colors: ["#17304C", "#D95F43", "#1F6F78", "#8A7DB3", "#D5A44C", "#5C6B73"],
+  },
+  opv_ternary: {
+    label: "OPV 三元体系",
+    colors: ["#17304C", "#1F6F78", "#E07A5F", "#7A5195", "#D5A44C", "#4D9078"],
+  },
+  nature_npg: {
+    label: "Nature (NPG)",
+    colors: ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F", "#8491B4"],
+  },
+  adv_mater: {
+    label: "Adv. Mater.",
+    colors: ["#1D3557", "#E63946", "#2A9D8F", "#E9C46A", "#457B9D", "#6D597A"],
+  },
+  jacs_acs: {
+    label: "JACS / ACS",
+    colors: ["#003F5C", "#BC5090", "#FF6361", "#FFA600", "#58508D", "#2F4B7C"],
+  },
+  science_aaas: {
+    label: "Science (AAAS)",
+    colors: ["#3B4992", "#EE0000", "#008B45", "#631879", "#008280", "#BB0021"],
+  },
+};
 
 function joinPath(dir: string, file: string): string {
   if (!file) return dir;
@@ -51,8 +78,13 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
 
   const [loaded, setLoaded] = useState<LoadedXvg[]>([]);
   const [smooth, setSmooth] = useState(false);
-  const [paperMode, setPaperMode] = useState(false);
+  const [paperMode, setPaperMode] = useState(true);
+  const [originBox, setOriginBox] = useState(true);
+  const [showGrid, setShowGrid] = useState(false);
+  const [paletteId, setPaletteId] = useState<PaletteId>("opv_binary");
   const [zoomRange, setZoomRange] = useState<[number, number]>([0, 100]);
+
+  const activeColors = SCIENTIFIC_PALETTES[paletteId].colors;
 
   const xvgFiles = overview?.xvg_files ?? [];
 
@@ -131,13 +163,13 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
           sd,
           min,
           max,
-          color: PALETTE[colorIdx % PALETTE.length],
+          color: activeColors[colorIdx % activeColors.length],
         });
         colorIdx++;
       }
     }
     return rows;
-  }, [loaded, zoomRange]);
+  }, [loaded, zoomRange, activeColors]);
 
   // Init ECharts + ResizeObserver
   useEffect(() => {
@@ -165,25 +197,32 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
     };
   }, []);
 
-  // Update chart option
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-
-    const isLightCanvas = paperMode || theme === "light";
-    const bgColor = isLightCanvas
+  const resolveCanvasColors = () => {
+    const isLightCanvas = paperMode || theme === "light" || theme === "ivory";
+    const bgColor = paperMode
       ? "#ffffff"
+      : theme === "light"
+      ? "#ffffff"
+      : theme === "ivory"
+      ? "#fffefb"
       : theme === "graphite"
       ? "#191c22"
+      : theme === "nord"
+      ? "#3b4252"
       : "#11192c";
-    const textColor = isLightCanvas ? "#0f172a" : "#e2e8f0";
-    const axisColor = isLightCanvas ? "#94a3b8" : "#475569";
-    const splitColor = isLightCanvas ? "#e2e8f0" : "#263042";
+    const textColor = isLightCanvas ? "#0f172a" : "#eceff4";
+    const axisColor = isLightCanvas ? "#1e293b" : "#94a3b8";
+    const splitColor = isLightCanvas ? "#cbd5e1" : "#334155";
+    return { bgColor, textColor, axisColor, splitColor };
+  };
 
+  const buildChartOption = (includeDataZoom: boolean): echarts.EChartsOption => {
+    const { bgColor, textColor, axisColor, splitColor } = resolveCanvasColors();
     const series: echarts.SeriesOption[] = [];
     let colorIdx = 0;
     for (const item of loaded) {
       for (const s of item.data.series) {
+        const lineColor = activeColors[colorIdx % activeColors.length];
         series.push({
           name:
             loaded.length > 1 ? `${item.fileName} · ${s.label}` : s.label,
@@ -192,10 +231,10 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
           showSymbol: false,
           sampling: "lttb",
           lineStyle: {
-            width: 2,
-            color: PALETTE[colorIdx % PALETTE.length],
+            width: 2.1,
+            color: lineColor,
           },
-          itemStyle: { color: PALETTE[colorIdx % PALETTE.length] },
+          itemStyle: { color: lineColor },
           data: s.points,
         });
         colorIdx++;
@@ -203,92 +242,167 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
     }
 
     const first = loaded[0]?.data;
-    chart.setOption(
-      {
-        backgroundColor: bgColor,
-        animationDuration: 250,
-        title: {
-          text:
-            loaded.length === 1
-              ? first?.title || loaded[0].fileName
-              : loaded.length > 1
-              ? `多曲线叠加对比 (${loaded.map((l) => l.fileName).join(" + ")})`
-              : "请选择或双击工作区 .xvg 文件开始分析",
-          left: 16,
-          top: 10,
-          textStyle: {
-            color: textColor,
-            fontSize: 13,
-            fontWeight: 600,
-          },
-        },
-        tooltip: {
-          trigger: "axis",
-          axisPointer: { type: "cross" },
-        },
-        legend: {
-          top: 34,
-          left: 16,
-          textStyle: { color: textColor, fontSize: 11 },
-        },
-        grid: {
-          left: 68,
-          right: 28,
-          top: 72,
-          bottom: 72,
-        },
-        xAxis: {
-          type: "value",
-          name: first?.x_label || "Time (ps)",
-          nameLocation: "middle",
-          nameGap: 28,
-          nameTextStyle: { color: textColor, fontSize: 12, fontWeight: 500 },
-          axisLine: { lineStyle: { color: axisColor } },
-          axisLabel: { color: textColor, fontSize: 11 },
-          splitLine: { lineStyle: { color: splitColor, type: "dashed" } },
-          scale: true,
-        },
-        yAxis: {
-          type: "value",
-          name: first?.y_label || "Value",
-          nameLocation: "middle",
-          nameGap: 50,
-          nameTextStyle: { color: textColor, fontSize: 12, fontWeight: 500 },
-          axisLine: { lineStyle: { color: axisColor } },
-          axisLabel: { color: textColor, fontSize: 11 },
-          splitLine: { lineStyle: { color: splitColor, type: "dashed" } },
-          scale: true,
-        },
-        dataZoom: [
-          { type: "inside", start: zoomRange[0], end: zoomRange[1] },
-          {
-            type: "slider",
-            height: 20,
-            bottom: 10,
-            start: zoomRange[0],
-            end: zoomRange[1],
-            borderColor: splitColor,
-          },
-        ],
-        series,
+    const axisCommon = {
+      type: "value" as const,
+      nameLocation: "middle" as const,
+      nameTextStyle: {
+        color: textColor,
+        fontFamily: PUBLICATION_FONT,
+        fontSize: 12.5,
+        fontWeight: 600,
       },
-      true
-    );
-  }, [loaded, smooth, paperMode, theme]);
+      axisLine: {
+        show: true,
+        onZero: false,
+        lineStyle: { color: axisColor, width: 1.25 },
+      },
+      axisTick: {
+        show: true,
+        inside: true,
+        length: 5,
+        lineStyle: { color: axisColor, width: 1.1 },
+      },
+      minorTick: {
+        show: true,
+        splitNumber: 2,
+        length: 2.8,
+        lineStyle: { color: axisColor, width: 0.8 },
+      },
+      axisLabel: {
+        color: textColor,
+        fontFamily: PUBLICATION_FONT,
+        fontSize: 11,
+      },
+      splitLine: {
+        show: showGrid,
+        lineStyle: { color: splitColor, type: "dotted" as const, width: 0.8 },
+      },
+      scale: true,
+    };
+
+    return {
+      backgroundColor: bgColor,
+      animation: includeDataZoom,
+      animationDuration: includeDataZoom ? 220 : 0,
+      textStyle: { fontFamily: PUBLICATION_FONT },
+      title: {
+        text:
+          loaded.length === 1
+            ? first?.title || loaded[0].fileName
+            : loaded.length > 1
+            ? `多曲线对比 (${loaded.map((l) => l.fileName).join(" + ")})`
+            : "请选择或双击工作区 .xvg 文件开始分析",
+        left: "center",
+        top: 10,
+        textStyle: {
+          color: textColor,
+          fontFamily: PUBLICATION_FONT,
+          fontSize: 14,
+          fontWeight: 700,
+        },
+      },
+      tooltip: includeDataZoom
+        ? {
+            trigger: "axis",
+            axisPointer: { type: "cross" },
+          }
+        : undefined,
+      legend: {
+        top: 34,
+        right: 28,
+        borderWidth: 0,
+        backgroundColor: "transparent",
+        textStyle: {
+          color: textColor,
+          fontFamily: PUBLICATION_FONT,
+          fontSize: 11,
+        },
+      },
+      grid: {
+        show: originBox,
+        borderColor: axisColor,
+        borderWidth: 1.25,
+        left: 72,
+        right: 26,
+        top: 66,
+        bottom: includeDataZoom ? 74 : 52,
+      },
+      xAxis: {
+        ...axisCommon,
+        name: first?.x_label || "Time (ps)",
+        nameGap: 28,
+      },
+      yAxis: {
+        ...axisCommon,
+        name: first?.y_label || "Value",
+        nameGap: 50,
+      },
+      dataZoom: includeDataZoom
+        ? [
+            { type: "inside", start: zoomRange[0], end: zoomRange[1] },
+            {
+              type: "slider",
+              height: 18,
+              bottom: 10,
+              start: zoomRange[0],
+              end: zoomRange[1],
+              borderColor: splitColor,
+            },
+          ]
+        : undefined,
+      series,
+    };
+  };
+
+  // Update chart option
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.setOption(buildChartOption(true), true);
+  }, [loaded, smooth, paperMode, originBox, showGrid, paletteId, theme]);
 
   const handleExportPng = () => {
     const chart = chartRef.current;
     if (!chart) return;
+    const { bgColor } = resolveCanvasColors();
     const url = chart.getDataURL({
       type: "png",
-      pixelRatio: 3,
-      backgroundColor: paperMode || theme === "light" ? "#ffffff" : "#11192c",
+      pixelRatio: 4,
+      backgroundColor: bgColor,
     });
     const a = document.createElement("a");
     a.href = url;
-    a.download = `gromacs_analysis_${Date.now()}.png`;
+    a.download = `gromacs_publication_${Date.now()}.png`;
     a.click();
-    onLog("system", "已导出 3× 出版级高清分析图 PNG");
+    onLog("system", "已导出 600 DPI 科研级高清图 PNG (Arial + 微软雅黑)");
+  };
+
+  const handleExportSvg = () => {
+    if (loaded.length === 0) return;
+    const container = document.createElement("div");
+    container.style.position = "fixed";
+    container.style.left = "-9999px";
+    container.style.top = "-9999px";
+    container.style.width = "960px";
+    container.style.height = "580px";
+    document.body.appendChild(container);
+    let svgChart: echarts.ECharts | null = null;
+    try {
+      svgChart = echarts.init(container, undefined, { renderer: "svg" });
+      svgChart.setOption(buildChartOption(false), true);
+      const svgStr = svgChart.renderToSVGString();
+      const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `gromacs_publication_${Date.now()}.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onLog("system", "已导出可编辑矢量图 SVG (Arial + 微软雅黑)");
+    } finally {
+      svgChart?.dispose();
+      document.body.removeChild(container);
+    }
   };
 
   const handleBrowseXvg = async () => {
@@ -351,6 +465,18 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <select
+            value={paletteId}
+            onChange={(e) => setPaletteId(e.target.value as PaletteId)}
+            title="选择科研文献配色方案"
+            className="gmx-select text-[11.5px] py-1 px-2"
+          >
+            {(Object.keys(SCIENTIFIC_PALETTES) as PaletteId[]).map((pid) => (
+              <option key={pid} value={pid}>
+                {SCIENTIFIC_PALETTES[pid].label}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={handleBrowseXvg}
@@ -358,6 +484,30 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
           >
             <FolderOpen className="w-3.5 h-3.5" />
             打开 XVG
+          </button>
+          <button
+            type="button"
+            onClick={() => setOriginBox((v) => !v)}
+            className="gmx-btn gmx-btn-sm"
+            style={
+              originBox
+                ? { borderColor: "var(--accent)", color: "var(--accent)" }
+                : undefined
+            }
+          >
+            四轴内刻度
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowGrid((v) => !v)}
+            className="gmx-btn gmx-btn-sm"
+            style={
+              showGrid
+                ? { borderColor: "var(--accent)", color: "var(--accent)" }
+                : undefined
+            }
+          >
+            网格线
           </button>
           <button
             type="button"
@@ -395,12 +545,22 @@ export const XvgAnalyzerPanel: React.FC<XvgAnalyzerPanelProps> = ({
           )}
           <button
             type="button"
+            onClick={handleExportSvg}
+            disabled={loaded.length === 0}
+            className="gmx-btn gmx-btn-sm"
+            title="导出科研可编辑矢量 SVG"
+          >
+            <Download className="w-3.5 h-3.5" />
+            矢量 SVG
+          </button>
+          <button
+            type="button"
             onClick={handleExportPng}
             disabled={loaded.length === 0}
             className="gmx-btn gmx-btn-sm gmx-btn-primary"
           >
             <Download className="w-3.5 h-3.5" />
-            导出高清 PNG (300 DPI)
+            高清 PNG (600 DPI)
           </button>
         </div>
       </div>

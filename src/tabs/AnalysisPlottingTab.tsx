@@ -35,9 +35,7 @@ export const AnalysisPlottingTab: React.FC<AnalysisPlottingTabProps> = ({
   onLog,
   onOpenXvgCanvas,
 }) => {
-  const [gmxBin, setGmxBin] = useState(
-    "D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
-  );
+  const [gmxBin, setGmxBin] = useState("gmx");
   const [tool, setTool] = useState("rmsd");
   const [tpr, setTpr] = useState("md.tpr");
   const [xtc, setXtc] = useState("md_center.xtc");

@@ -20,6 +20,17 @@ Thumbs.db
 *.swp
 *.swo
 
+# Secrets & local scratch
+.env
+.env.*
+*cred*
+*token*
+*secret*
+*.key
+*.pem
+scratch/
+*.zip
+
 # Simulation test run outputs
 demo_run/
 gromacs/

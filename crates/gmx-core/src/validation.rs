@@ -625,7 +625,7 @@ pub fn load_structure_for_3d(
             z_max = 0.0;
         }
         let mut residue_counts: Vec<(String, usize)> = res_map.into_iter().collect();
-        residue_counts.sort_by(|a, b| b.1.cmp(&a.1));
+        residue_counts.sort_by_key(|a| std::cmp::Reverse(a.1));
         return Ok(Structure3DData {
             file_name,
             format: "pdb".to_string(),
@@ -735,14 +735,14 @@ pub fn load_structure_for_3d(
         if is_solv {
             if res_num != last_solvent_resnum {
                 last_solvent_resnum = res_num;
-                keep_current_solvent_res = solvent_res_seen % solvent_step == 0;
+                keep_current_solvent_res = solvent_res_seen.is_multiple_of(solvent_step);
                 solvent_res_seen += 1;
             }
             if !keep_current_solvent_res {
                 continue;
             }
         } else {
-            let keep = solute_seen % solute_step == 0;
+            let keep = solute_seen.is_multiple_of(solute_step);
             solute_seen += 1;
             if !keep {
                 continue;
@@ -780,7 +780,7 @@ pub fn load_structure_for_3d(
         z_max = 0.0;
     }
     let mut residue_counts: Vec<(String, usize)> = res_map.into_iter().collect();
-    residue_counts.sort_by(|a, b| b.1.cmp(&a.1));
+    residue_counts.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     Ok(Structure3DData {
         file_name,

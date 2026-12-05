@@ -106,7 +106,14 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
     if (!el) return;
 
     const viewer = ($3Dmol as any).createViewer(el, {
-      backgroundColor: theme === "light" ? "#f8fafc" : "#11151d",
+      backgroundColor:
+        theme === "light"
+          ? "#f8fafc"
+          : theme === "ivory"
+          ? "#faf7f2"
+          : theme === "nord"
+          ? "#2e3440"
+          : "#11151d",
       antialias: true,
     });
     viewerRef.current = viewer;
@@ -146,8 +153,12 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
         ? "#181c24"
         : theme === "light"
         ? "#f8fafc"
+        : theme === "ivory"
+        ? "#faf7f2"
         : theme === "graphite"
         ? "#14171d"
+        : theme === "nord"
+        ? "#2e3440"
         : "#0c1324";
 
     viewer.setBackgroundColor(bgHex, 1.0);

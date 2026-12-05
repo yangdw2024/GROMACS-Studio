@@ -84,9 +84,7 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
   const [userEditedCmds, setUserEditedCmds] = useState<Record<string, string>>({});
 
   // ── 1. 全局引擎与物理参数 ───────────────────────────────────────────────
-  const [gmxBin, setGmxBin] = useState(
-    "D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
-  );
+  const [gmxBin, setGmxBin] = useState("gmx");
   const [maxwarn, setMaxwarn] = useState(0);
   const [forceField, setForceField] = useState("amber99sb-ildn");
   const [waterModel, setWaterModel] = useState("tip3p");

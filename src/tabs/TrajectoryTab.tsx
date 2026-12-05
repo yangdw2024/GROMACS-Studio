@@ -18,9 +18,7 @@ const PBC_STEPS = [
 ];
 
 export const TrajectoryTab: React.FC<TrajectoryTabProps> = ({ workDir, onExecuteCommands }) => {
-  const [gmxBin, setGmxBin] = useState(
-    "D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
-  );
+  const [gmxBin, setGmxBin] = useState("gmx");
   const [tpr, setTpr] = useState("md.tpr");
   const [xtc, setXtc] = useState("md.xtc");
   const [ndx, setNdx] = useState("");

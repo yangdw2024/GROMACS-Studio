@@ -45,9 +45,7 @@ export const StructureTab: React.FC<StructureTabProps> = ({
   onLoadGroPreview,
   onLog,
 }) => {
-  const [gmxBin, setGmxBin] = useState(
-    "D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
-  );
+  const [gmxBin, setGmxBin] = useState("gmx");
   const [selectedTool, setSelectedTool] = useState<ToolPreset>(STRUCTURE_TOOLS[1]);
   const [inFile, setInFile] = useState(STRUCTURE_TOOLS[1].defaultIn);
   const [outFile, setOutFile] = useState(STRUCTURE_TOOLS[1].defaultOut);

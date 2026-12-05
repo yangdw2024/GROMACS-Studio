@@ -345,7 +345,7 @@ export function cancelJob(id: string): Promise<void> {
 
 export async function pickFolder(initialPath?: string): Promise<string | null> {
   if (!isTauriRuntime()) {
-    return window.prompt("请输入或选择工作目录路径:", initialPath || "D:/YDW/GROMACS-Studio/demo_run");
+    return window.prompt("请输入或选择工作目录路径:", initialPath || "./demo_run");
   }
   return invoke("pick_folder", { initialPath: initialPath ?? null });
 }

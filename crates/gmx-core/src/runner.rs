@@ -200,6 +200,7 @@ pub fn build_full_md_pipeline(cfg: &MdPipelineConfig) -> Result<Vec<CommandSpec>
     Ok(cmds)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build_analysis_command(
     key: &str,
     gmx: &str,

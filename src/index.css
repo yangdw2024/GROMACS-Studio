@@ -2,14 +2,14 @@
 @import "dockview-react/dist/styles/dockview.css";
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   GROMACS Studio Design System — 3 Scientific Workbench Themes
-   Themes: light (Lab Light), graphite (Graphite Dark), midnight (Midnight Slate)
+   GROMACS Studio Design System — 5 Scientific Workbench Themes (Arial + YaHei)
+   Themes: light (Lab Light), ivory (Ivory Paper), graphite, nord, midnight
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-sans: "Arial", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", "Consolas", monospace;
 
   --bg-canvas: #eef1f5;
@@ -46,6 +46,42 @@
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 
+[data-theme="ivory"] {
+  color-scheme: light;
+  --bg-canvas: #faf7f2;
+  --bg-panel: #fffefb;
+  --bg-subtle: #f3efe6;
+  --bg-elevated: #faf8f3;
+  --bg-input: #fffefb;
+  --bg-hover: #e9e2d4;
+  --bg-active: #e6f1f2;
+  --bg-code: #f5f1e8;
+
+  --border-subtle: #e6dfd2;
+  --border-strong: #d0c7b8;
+  --border-focus: #1f6f78;
+
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #78716c;
+  --text-inverse: #ffffff;
+
+  --accent: #1f6f78;
+  --accent-hover: #16545b;
+  --accent-soft: rgba(31, 111, 120, 0.12);
+  --accent-border: rgba(31, 111, 120, 0.36);
+
+  --ok: #2e7d5b;
+  --ok-soft: rgba(46, 125, 91, 0.12);
+  --warn: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.12);
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.12);
+
+  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.05);
+  --shadow-md: 0 8px 24px rgba(28, 25, 23, 0.12);
+}
+
 [data-theme="graphite"] {
   color-scheme: dark;
   --bg-canvas: #121418;
@@ -80,6 +116,42 @@
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="nord"] {
+  color-scheme: dark;
+  --bg-canvas: #2e3440;
+  --bg-panel: #3b4252;
+  --bg-subtle: #353c4a;
+  --bg-elevated: #434c5e;
+  --bg-input: #292e39;
+  --bg-hover: #4c566a;
+  --bg-active: #465772;
+  --bg-code: #242933;
+
+  --border-subtle: #434c5e;
+  --border-strong: #4c566a;
+  --border-focus: #88c0d0;
+
+  --text-primary: #eceff4;
+  --text-secondary: #d8dee9;
+  --text-muted: #9aa5b8;
+  --text-inverse: #1e242e;
+
+  --accent: #88c0d0;
+  --accent-hover: #8fbcbb;
+  --accent-soft: rgba(136, 192, 208, 0.16);
+  --accent-border: rgba(136, 192, 208, 0.42);
+
+  --ok: #a3be8c;
+  --ok-soft: rgba(163, 190, 140, 0.16);
+  --warn: #ebcb8b;
+  --warn-soft: rgba(235, 203, 139, 0.16);
+  --danger: #bf616a;
+  --danger-soft: rgba(191, 97, 106, 0.16);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
 }
 
 [data-theme="midnight"] {

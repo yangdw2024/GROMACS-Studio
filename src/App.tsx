@@ -297,7 +297,7 @@ const PANEL_COMPONENTS: Record<PanelId, React.FC<IDockviewPanelProps>> = {
     return (
       <GmxOmniCommandPanel
         workDir={s.workDir}
-        gmxBin="D:/YDW/GROMACS-Studio/gromacs/gromacs-2025.1-SM120-AVX512/bin/gmx.exe"
+        gmxBin="gmx"
         onExecuteCommands={s.handleExecuteCommands}
         onLog={s.appendLog}
         onRequestMaxwarnAudit={s.requestMaxwarnAudit}
@@ -454,7 +454,7 @@ export const App: React.FC = () => {
   const [lang] = useState<Language>("zh");
   const [theme, setTheme] = useState<ThemeMode>("light");
   const [activePreset, setActivePreset] = useState<PresetId>("simulation");
-  const [workDir, setWorkDir] = useState("D:/YDW/GROMACS-Studio/demo_run/full_e2e_test");
+  const [workDir, setWorkDir] = useState("./demo_run/full_e2e_test");
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
   const [target, setTarget] = useState<ExecutionTarget>({ type: "Local" });
   const [jobId, setJobId] = useState<string | null>(null);
@@ -470,6 +470,7 @@ export const App: React.FC = () => {
   } | null>(null);
 
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -746,18 +747,22 @@ export const App: React.FC = () => {
     }
   };
 
-  const cycleTheme = () => {
-    setTheme((prev) =>
-      prev === "light" ? "graphite" : prev === "graphite" ? "midnight" : "light"
-    );
-  };
+  const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; swatch: string; desc: string }> = [
+    { id: "light", label: "科研浅白", swatch: "#2563eb", desc: "Lab Light · 纯净高对比" },
+    { id: "ivory", label: "象牙论文纸", swatch: "#1f6f78", desc: "Ivory Paper · 暖纸低眩光" },
+    { id: "graphite", label: "暗岩灰", swatch: "#3b82f6", desc: "Graphite Dark · 冷静工程" },
+    { id: "nord", label: "北欧极夜", swatch: "#88c0d0", desc: "Nord Frost · 柔蓝护眼" },
+    { id: "midnight", label: "深海蓝灰", swatch: "#38bdf8", desc: "Midnight Carbon · 高专注" },
+  ];
 
-  const themeLabel =
-    theme === "light"
-      ? "科研浅白"
-      : theme === "graphite"
-      ? "暗岩灰"
-      : "深海蓝灰";
+  const currentThemeMeta =
+    THEME_OPTIONS.find((item) => item.id === theme) ?? THEME_OPTIONS[0];
+
+  const cycleTheme = () => {
+    const idx = THEME_OPTIONS.findIndex((item) => item.id === theme);
+    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
+    setTheme(next.id);
+  };
 
   const ctxValue: StudioContextValue = {
     lang,
@@ -976,15 +981,80 @@ export const App: React.FC = () => {
               <span className="hidden xl:inline">{targetBadge}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={cycleTheme}
-              title="一键切换 3 套科研视觉主题（科研浅白 / 暗岩灰 / 深海蓝灰）"
-              className="gmx-btn gmx-btn-sm"
-            >
-              <Palette className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-              <span>{themeLabel}</span>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen((v) => !v)}
+                title="切换 5 套科研视觉配色方案 (Arial + 微软雅黑)"
+                className="gmx-btn gmx-btn-sm"
+              >
+                <Palette className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                <span>{currentThemeMeta.label} ▾</span>
+              </button>
+
+              {themeMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setThemeMenuOpen(false)}
+                  />
+                  <div
+                    className="absolute right-0 mt-1.5 w-60 rounded-xl p-1.5 z-50 space-y-0.5"
+                    style={{
+                      backgroundColor: "var(--bg-panel)",
+                      border: "1px solid var(--border-strong)",
+                      boxShadow: "var(--shadow-md)",
+                    }}
+                  >
+                    <div
+                      className="px-2 py-1 text-[10.5px] font-semibold uppercase"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      选择界面配色方案 (5 套)
+                    </div>
+                    {THEME_OPTIONS.map((opt) => {
+                      const active = theme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setTheme(opt.id);
+                            setThemeMenuOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: "var(--accent-soft)",
+                                  color: "var(--accent)",
+                                }
+                              : undefined
+                          }
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0 border"
+                            style={{
+                              backgroundColor: opt.swatch,
+                              borderColor: "var(--border-strong)",
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold leading-tight">{opt.label}</div>
+                            <div
+                              className="text-[10.5px] truncate"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {opt.desc}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 

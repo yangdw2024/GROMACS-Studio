@@ -22,18 +22,18 @@ interface WorkspaceFolderModalProps {
 const PRESET_WORKSPACES = [
   {
     name: "完整二肽 MD 仿真测试区 (真实 ALA-ALA)",
-    path: "D:/YDW/GROMACS-Studio/demo_run/full_e2e_test",
+    path: "./demo_run/full_e2e_test",
     desc: "含已生成的 processed.gro, newbox.gro, solv.gro, ions.gro, em.gro, nvt.gro, npt.gro, md.gro 与 .top, .mdp",
   },
   {
     name: "标准演示主工作区",
-    path: "D:/YDW/GROMACS-Studio/demo_run",
+    path: "./demo_run",
     desc: "GROMACS Studio 默认演示工作目录",
   },
   {
     name: "项目根目录",
-    path: "D:/YDW/GROMACS-Studio",
-    desc: "包含 gromacs-2025.1 引擎与源码",
+    path: ".",
+    desc: "包含 GROMACS 引擎目录与工程源码",
   },
 ];
 
@@ -119,7 +119,7 @@ export const WorkspaceFolderModal: React.FC<WorkspaceFolderModalProps> = ({
             // but we can prompt or append to current base
             const candidate = inputPath.includes("/")
               ? `${inputPath.slice(0, inputPath.lastIndexOf("/"))}/${handle.name}`
-              : `D:/YDW/GROMACS-Studio/${handle.name}`;
+              : `./${handle.name}`;
             setInputPath(candidate);
           }
         } catch (e: any) {
@@ -182,7 +182,7 @@ export const WorkspaceFolderModal: React.FC<WorkspaceFolderModalProps> = ({
 
           <button
             type="button"
-            onClick={() => handleConfirm("D:/YDW/GROMACS-Studio/demo_run/full_e2e_test")}
+            onClick={() => handleConfirm("./demo_run/full_e2e_test")}
             className="gmx-btn"
             title="一键切到完整测试通过的 ALA-ALA 二肽体系目录"
           >
@@ -194,14 +194,14 @@ export const WorkspaceFolderModal: React.FC<WorkspaceFolderModalProps> = ({
         {/* Manual Input Box */}
         <div className="space-y-1.5">
           <label className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-            工作目录绝对路径 (支持 Windows 反斜杠 \ 或正斜杠 /)
+            工作目录路径 (支持相对路径或绝对路径，兼容 \ 与 /)
           </label>
           <div className="flex items-center gap-2">
             <input
               type="text"
               value={inputPath}
               onChange={(e) => setInputPath(e.target.value)}
-              placeholder="例如: D:/YDW/GROMACS-Studio/demo_run/full_e2e_test"
+              placeholder="例如: ./demo_run/full_e2e_test"
               className="gmx-input font-mono text-xs flex-1"
             />
             <button

@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.rs text diff=rust
+*.ts text diff=typescript
+*.tsx text diff=typescript
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+docs/** linguist-documentation
+*.svg linguist-generated=true
+*.png binary
+*.zip binary

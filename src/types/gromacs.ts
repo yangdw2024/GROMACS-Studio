@@ -1,5 +1,5 @@
 export type Language = "zh" | "en";
-export type ThemeMode = "light" | "graphite" | "midnight";
+export type ThemeMode = "light" | "ivory" | "graphite" | "nord" | "midnight";
 
 export type TabId =
   | "md"

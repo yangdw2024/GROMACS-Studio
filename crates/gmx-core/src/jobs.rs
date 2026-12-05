@@ -481,7 +481,6 @@ fn parse_gromacs_step(text: &str) -> Option<u64> {
     }
     if let Some(rest) = trimmed.strip_prefix("Step=") {
         return rest
-            .trim_start()
             .split_whitespace()
             .next()
             .and_then(|s| s.trim_end_matches([',', ':']).parse().ok());

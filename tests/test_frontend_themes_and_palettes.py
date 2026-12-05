@@ -34,6 +34,8 @@ class FrontendContractTests(unittest.TestCase):
             self.assertIn(palette, xvg_panel)
         self.assertIn("renderToSVGString", xvg_panel)
         self.assertIn("pixelRatio: 4", xvg_panel)
+        self.assertIn("fontWeight: 700", xvg_panel)
+        self.assertIn("borderWidth: 1.8", xvg_panel)
 
     def test_mcp_smoke_script_compiles(self):
         py_compile.compile(str(REPO_ROOT / "tests" / "mcp_job_smoke.py"), doraise=True)

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Next-generation GROMACS Studio desktop workbench"
 authors = ["yangdw2024"]
 edition = "2021"
+license.workspace = true
 
 [lib]
 name = "gromacs_studio_lib"

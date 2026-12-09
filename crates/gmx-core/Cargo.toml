@@ -3,6 +3,7 @@ name = "gmx-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 description = "Pure Rust scientific domain core for GROMACS-Studio: command builders, MDP/PLUMED/MMPBSA generators, physical validators, SA evaporation safety, and ExecutionTarget abstraction."
 
 [dependencies]

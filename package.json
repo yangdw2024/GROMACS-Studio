@@ -1,9 +1,22 @@
 {
-  "name": "gromacs-studio",
-  "private": true,
+  "name": "@yangdw2024/gromacs-studio",
   "version": "0.1.0",
+  "description": "Next-generation GROMACS Studio desktop workbench UI (Tauri 2 + React 19 + Dockview + WebGL/ECharts)",
   "license": "MIT",
   "type": "module",
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yangdw2024/GROMACS-Studio.git"
+  },
+  "homepage": "https://github.com/yangdw2024/GROMACS-Studio#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

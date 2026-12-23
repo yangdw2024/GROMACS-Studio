@@ -1,6 +1,6 @@
 {
   "name": "@yangdw2024/gromacs-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Next-generation GROMACS Studio desktop workbench UI (Tauri 2 + React 19 + Dockview + WebGL/ECharts)",
   "license": "MIT",
   "type": "module",

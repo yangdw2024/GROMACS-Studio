@@ -8,11 +8,12 @@ use gmx_core::{
         build_analysis_command, build_full_md_pipeline, convert_ps_to_mmpbsa_frames,
         detect_existing_sa_loops, parse_ndx_groups, CommandSpec, MdPipelineConfig,
     },
-    sa::{delete_solvent_molecules_gro, SolventDeleteResult, SolventDeleteStrategy},
+    sa::{delete_solvent_molecules_gro, rollback_backup_file, SolventDeleteResult, SolventDeleteStrategy},
     targets::{
         build_slurm_sbatch_script, build_ssh_command, ExecutionTarget,
         SlurmJobConfig,
     },
+    text::{probe_environment, read_text_file_bounded, validate_fs_path, validate_gmx_executable_path, EnvironmentProbe, MAX_TEXT_READ_BYTES},
     validation::{
         extract_grompp_warnings, load_structure_for_3d, parse_gro_preview,
         record_maxwarn_override_manifest, validate_gro_structure, validate_md_log, GroPreview,
@@ -349,12 +350,39 @@ async fn test_ssh_connection_cmd(
 }
 
 #[tauri::command]
+fn probe_environment_cmd() -> EnvironmentProbe {
+    probe_environment()
+}
+
+#[tauri::command]
+fn rollback_backup_cmd(path: String) -> Result<bool, String> {
+    rollback_backup_file(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_manifest_cmd(work_dir: String) -> Result<Option<String>, String> {
+    let dir = Path::new(&work_dir);
+    validate_fs_path(dir).map_err(|e| e.to_string())?;
+    let manifest_path = dir.join("simulation_manifest.json");
+    if !manifest_path.is_file() {
+        return Ok(None);
+    }
+    read_text_file_bounded(&manifest_path, MAX_TEXT_READ_BYTES)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn submit_job(
     jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
     target: ExecutionTarget,
     work_dir: String,
     specs: Vec<CommandSpec>,
 ) -> Result<String, String> {
+    if let ExecutionTarget::Local { ref gmx_path } = target {
+        validate_gmx_executable_path(gmx_path, Some(Path::new(&work_dir)))
+            .map_err(|e| e.to_string())?;
+    }
     jobs.submit(target, work_dir, specs)
 }
 
@@ -441,12 +469,20 @@ async fn pick_file(
 
 #[tauri::command]
 fn write_file_cmd(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, content).map_err(|e| format!("写入文件失败 {path}: {e}"))
+    let p = Path::new(&path);
+    validate_fs_path(p).map_err(|e| e.to_string())?;
+    if p.is_file() {
+        let mut bak = p.as_os_str().to_os_string();
+        bak.push(".bak");
+        let _ = std::fs::copy(p, Path::new(&bak));
+    }
+    std::fs::write(p, content).map_err(|e| format!("写入文件失败 {path}: {e}"))
 }
 
 #[tauri::command]
 fn read_file_cmd(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败 {path}: {e}"))
+    read_text_file_bounded(Path::new(&path), MAX_TEXT_READ_BYTES)
+        .map_err(|e| format!("读取文件失败 {path}: {e}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -485,6 +521,9 @@ pub fn run() {
             pick_file,
             write_file_cmd,
             read_file_cmd,
+            probe_environment_cmd,
+            rollback_backup_cmd,
+            read_manifest_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

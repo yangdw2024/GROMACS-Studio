@@ -37,7 +37,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: "theme",
-        label: lang === "zh" ? "切换深色 / 浅色主题" : "Toggle Dark / Light Theme",
+        label: lang === "zh" ? "切换下一套配色主题 (9 套)" : "Cycle Theme (9 presets)",
         action: onToggleTheme,
       },
     ].filter((it) => it.label.toLowerCase().includes(query.toLowerCase()));
@@ -47,23 +47,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/50 backdrop-blur-sm p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-2xl overflow-hidden"
+        style={{
+          backgroundColor: "var(--bg-panel)",
+          border: "1px solid var(--border-strong)",
+          boxShadow: "var(--shadow-md)",
+          color: "var(--text-primary)",
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-800">
-          <Search className="w-4 h-4 text-slate-400" />
+        <div
+          className="flex items-center gap-2.5 px-4 py-3"
+          style={{ borderBottom: "1px solid var(--border-subtle)" }}
+        >
+          <Search className="w-4 h-4" style={{ color: "var(--text-muted)" }} />
           <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={lang === "zh" ? "输入页面或命令名称..." : "Search tabs or actions..."}
-            className="w-full bg-transparent text-sm text-slate-100 focus:outline-none"
+            className="w-full bg-transparent text-sm focus:outline-none"
+            style={{ color: "var(--text-primary)" }}
           />
-          <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-400 font-mono">
+          <kbd
+            className="px-1.5 py-0.5 rounded text-[10px] font-mono"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-muted)",
+              border: "1px solid var(--border-subtle)",
+            }}
+          >
             ESC
           </kbd>
         </div>
@@ -71,14 +88,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           {items.map((item) => (
             <button
               key={item.id}
+              type="button"
               onClick={() => {
                 item.action();
                 setQuery("");
                 onClose();
               }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs text-slate-200 hover:bg-sky-500/15 hover:text-sky-300 transition"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs hover:bg-[var(--bg-hover)] transition"
+              style={{ color: "var(--text-primary)" }}
             >
-              <Command className="w-3.5 h-3.5 text-slate-400" />
+              <Command className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
               <span>{item.label}</span>
             </button>
           ))}

@@ -6,7 +6,44 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn is_safe_job_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.contains("..")
+        && !id.contains('/')
+        && !id.contains('\\')
+        && !id.contains('\0')
+}
+
+/// RAII guard guaranteeing a running job transitions out of `Running`/`Cancelling` even on panic.
+struct ActiveRunGuard {
+    job: Arc<Mutex<Job>>,
+    finished: bool,
+}
+
+impl Drop for ActiveRunGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            let mut job = lock_unpoisoned(&self.job);
+            if matches!(job.snapshot.status, JobStatus::Running | JobStatus::Cancelling) {
+                job.snapshot.status = JobStatus::Failed;
+                job.snapshot.finished_at = Some(Utc::now().to_rfc3339());
+                if job.snapshot.error.is_none() {
+                    job.snapshot.error = Some("Job task terminated unexpectedly; cleaned up by ActiveRunGuard.".into());
+                }
+                job.cancel = None;
+                if let Some(ref dir) = job.state_dir {
+                    persist_snapshot(dir, &job.snapshot);
+                }
+            }
+        }
+    }
+}
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -130,10 +167,10 @@ impl Jobs {
             .into_iter()
             .map(|spec| prepare(&target, &work_dir, spec))
             .collect::<Result<_, _>>()?;
-        let mut registry = self.registry.lock().unwrap();
+        let mut registry = lock_unpoisoned(&self.registry);
         if registry.values().any(|job| {
             matches!(
-                job.lock().unwrap().snapshot.status,
+                lock_unpoisoned(job).snapshot.status,
                 JobStatus::Running | JobStatus::Cancelling
             )
         }) {
@@ -166,12 +203,12 @@ impl Jobs {
                 report_path: None,
                 report_error: None,
             },
-            cancel: (kind == "local").then_some(sender),
+            cancel: Some(sender),
             sequence: 0,
             state_dir: self.state_dir.clone(),
         }));
         if let Some(ref dir) = self.state_dir {
-            persist_snapshot(dir, &job.lock().unwrap().snapshot);
+            persist_snapshot(dir, &lock_unpoisoned(&job).snapshot);
         }
         registry.insert(id.clone(), job.clone());
         tokio::spawn(run(
@@ -186,8 +223,11 @@ impl Jobs {
     }
 
     pub fn status(&self, id: &str) -> Result<JobSnapshot, String> {
+        if !is_safe_job_id(id) {
+            return Err("Invalid job ID".into());
+        }
         if let Ok(handle) = self.find(id) {
-            return Ok(handle.lock().unwrap().snapshot.clone());
+            return Ok(lock_unpoisoned(&handle).snapshot.clone());
         }
         if let Some(ref dir) = self.state_dir {
             if let Some(snapshot) = load_snapshot_from_disk(dir, id) {
@@ -212,18 +252,21 @@ impl Jobs {
                 }
             }
         }
-        let registry = self.registry.lock().unwrap();
+        let registry = lock_unpoisoned(&self.registry);
         for (id, job) in registry.iter() {
-            map.insert(id.clone(), job.lock().unwrap().snapshot.clone());
+            map.insert(id.clone(), lock_unpoisoned(job).snapshot.clone());
         }
         map.into_values().collect()
     }
 
     pub fn logs_since(&self, id: &str, after_sequence: u64) -> Result<Vec<JobLog>, String> {
+        if !is_safe_job_id(id) {
+            return Err("Invalid job ID".into());
+        }
         if let Some(ref dir) = self.state_dir {
             let log_path = dir.join(id).join("logs.jsonl");
             if log_path.is_file() {
-                if let Ok(content) = std::fs::read_to_string(&log_path) {
+                if let Ok(content) = crate::text::read_text_file_bounded(&log_path, crate::text::MAX_TEXT_READ_BYTES) {
                     let logs: Vec<JobLog> = content
                         .lines()
                         .filter_map(|line| serde_json::from_str::<JobLog>(line).ok())
@@ -234,7 +277,7 @@ impl Jobs {
             }
         }
         let handle = self.find(id)?;
-        let job = handle.lock().unwrap();
+        let job = lock_unpoisoned(&handle);
         Ok(job
             .snapshot
             .log_tail
@@ -246,10 +289,7 @@ impl Jobs {
 
     pub fn cancel(&self, id: &str) -> Result<(), String> {
         let handle = self.find(id)?;
-        let mut job = handle.lock().unwrap();
-        if job.snapshot.target != "local" {
-            return Err("Remote process cancellation is unavailable for this target".into());
-        }
+        let mut job = lock_unpoisoned(&handle);
         let sender = job.cancel.take().ok_or("Job is no longer cancellable")?;
         sender.send(()).map_err(|_| "Job has already exited")?;
         job.snapshot.status = JobStatus::Cancelling;
@@ -257,9 +297,7 @@ impl Jobs {
     }
 
     fn find(&self, id: &str) -> Result<Arc<Mutex<Job>>, String> {
-        self.registry
-            .lock()
-            .unwrap()
+        lock_unpoisoned(&self.registry)
             .get(id)
             .cloned()
             .ok_or_else(|| "Unknown job ID".into())
@@ -320,14 +358,23 @@ async fn run(
     kind: &str,
     report_dir: Option<PathBuf>,
 ) {
+    let mut guard = ActiveRunGuard {
+        job: job.clone(),
+        finished: false,
+    };
     let mut result = (JobStatus::Succeeded, Some(0), None);
     for (index, spec) in commands.into_iter().enumerate() {
-        if kind == "local" && cancel.try_recv().is_ok() {
-            result = (JobStatus::Cancelled, None, None);
+        if cancel.try_recv().is_ok() {
+            let note = if kind == "local" {
+                None
+            } else {
+                Some("已终止本地 WSL/SSH 代理进程；若远端已启动脱离会话的作业，请登录远端核查。".into())
+            };
+            result = (JobStatus::Cancelled, None, note);
             break;
         }
         {
-            let mut state = job.lock().unwrap();
+            let mut state = lock_unpoisoned(&job);
             state.snapshot.stage = index + 1;
             state.snapshot.latest_step = None;
         }
@@ -364,20 +411,25 @@ async fn run(
                 let _ = stdin.write_all(input.as_bytes()).await;
             });
         }
-        let stdout = tokio::spawn(read_log(
-            job.clone(),
-            "stdout",
-            child.stdout.take().unwrap(),
-        ));
-        let stderr = tokio::spawn(read_log(
-            job.clone(),
-            "stderr",
-            child.stderr.take().unwrap(),
-        ));
+        let mut readers = Vec::new();
+        if let Some(pipe) = child.stdout.take() {
+            readers.push(tokio::spawn(read_log(job.clone(), "stdout", pipe)));
+        }
+        if let Some(pipe) = child.stderr.take() {
+            readers.push(tokio::spawn(read_log(job.clone(), "stderr", pipe)));
+        }
         result = tokio::select! {
             biased;
-            _ = &mut cancel, if kind == "local" => match child.kill().await {
-                Ok(()) => (JobStatus::Cancelled, None, None),
+            _ = &mut cancel => match child.kill().await {
+                Ok(()) => (
+                    JobStatus::Cancelled,
+                    None,
+                    if kind == "local" {
+                        None
+                    } else {
+                        Some("已终止本地 WSL/SSH 代理进程；若远端已启动脱离会话的作业，请登录远端核查。".into())
+                    },
+                ),
                 Err(e) => (JobStatus::Failed, None, Some(format!("Cancellation failed: {e}"))),
             },
             exit = child.wait() => match exit {
@@ -390,7 +442,7 @@ async fn run(
                 Err(e) => (JobStatus::Failed, None, Some(e.to_string())),
             },
         };
-        for mut reader in [stdout, stderr] {
+        for mut reader in readers {
             if tokio::time::timeout(Duration::from_secs(1), &mut reader)
                 .await
                 .is_err()
@@ -407,23 +459,24 @@ async fn run(
             break;
         }
     }
-    let mut job = job.lock().unwrap();
-    job.snapshot.status = result.0;
-    job.snapshot.exit_code = result.1;
-    job.snapshot.error = result.2;
-    job.snapshot.finished_at = Some(Utc::now().to_rfc3339());
-    job.cancel = None;
+    let mut job_state = lock_unpoisoned(&job);
+    job_state.snapshot.status = result.0;
+    job_state.snapshot.exit_code = result.1;
+    job_state.snapshot.error = result.2;
+    job_state.snapshot.finished_at = Some(Utc::now().to_rfc3339());
+    job_state.cancel = None;
     if let Some(dir) = report_dir {
-        let path = dir.join(format!("{}.json", job.snapshot.id));
-        job.snapshot.report_path = Some(path.clone());
-        if let Err(error) = write_report(&job.snapshot, &path) {
-            job.snapshot.report_path = None;
-            job.snapshot.report_error = Some(error.to_string());
+        let path = dir.join(format!("{}.json", job_state.snapshot.id));
+        job_state.snapshot.report_path = Some(path.clone());
+        if let Err(error) = write_report(&job_state.snapshot, &path) {
+            job_state.snapshot.report_path = None;
+            job_state.snapshot.report_error = Some(error.to_string());
         }
     }
-    if let Some(ref dir) = job.state_dir {
-        persist_snapshot(dir, &job.snapshot);
+    if let Some(ref dir) = job_state.state_dir {
+        persist_snapshot(dir, &job_state.snapshot);
     }
+    guard.finished = true;
 }
 
 pub fn execution_report(job: &JobSnapshot) -> serde_json::Value {
@@ -541,7 +594,7 @@ fn load_snapshot_from_disk(state_dir: &Path, id: &str) -> Option<JobSnapshot> {
 }
 
 fn push_log(job: &Mutex<Job>, stream: &'static str, text: String) {
-    let mut job = job.lock().unwrap();
+    let mut job = lock_unpoisoned(job);
     if let Some(step) = parse_gromacs_step(&text) {
         job.snapshot.latest_step = Some(step);
     }

@@ -3,7 +3,23 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use crate::text::{read_text_file_bounded, validate_fs_path, MAX_TEXT_READ_BYTES};
 use crate::CoreError;
+
+const MAX_SA_ATOMS: usize = 5_000_000;
+
+/// Roll back a file from its `.bak` backup copy if present (restores overwritten disk state).
+pub fn rollback_backup_file(path: &Path) -> Result<bool, CoreError> {
+    validate_fs_path(path)?;
+    let mut bak_os = path.as_os_str().to_os_string();
+    bak_os.push(".bak");
+    let bak = Path::new(&bak_os);
+    if !bak.is_file() {
+        return Ok(false);
+    }
+    fs::copy(bak, path)?;
+    Ok(true)
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -46,7 +62,7 @@ pub fn delete_solvent_molecules_gro(
             fs::copy(existing, Path::new(&bak))?;
         }
     }
-    let content = fs::read_to_string(in_gro)?;
+    let content = read_text_file_bounded(in_gro, MAX_TEXT_READ_BYTES)?;
     let lines: Vec<&str> = content.lines().collect();
     if lines.len() < 3 {
         return Err(CoreError::Validation("GRO 文件行数不足".into()));
@@ -56,7 +72,15 @@ pub fn delete_solvent_molecules_gro(
         .trim()
         .parse()
         .map_err(|_| CoreError::Validation("GRO 原子数无效".into()))?;
-    if lines.len() < total_atoms + 3 {
+    if total_atoms > MAX_SA_ATOMS {
+        return Err(CoreError::Validation(format!(
+            "GRO 原子数超过安全上限 ({total_atoms} > {MAX_SA_ATOMS})"
+        )));
+    }
+    let needed = total_atoms
+        .checked_add(3)
+        .ok_or_else(|| CoreError::Validation("GRO 原子数溢出".into()))?;
+    if lines.len() < needed {
         return Err(CoreError::Validation("GRO 原子行数不足".into()));
     }
     let box_line = lines[total_atoms + 2];
@@ -108,10 +132,10 @@ pub fn delete_solvent_molecules_gro(
 
     match strategy {
         SolventDeleteStrategy::ZTop => {
-            solvent_indices.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            solvent_indices.sort_by(|a, b| b.1.total_cmp(&a.1));
         }
         SolventDeleteStrategy::ZBottom => {
-            solvent_indices.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            solvent_indices.sort_by(|a, b| a.1.total_cmp(&b.1));
         }
         SolventDeleteStrategy::Top => {
             // GRO 记录顺序最前
@@ -153,7 +177,7 @@ pub fn delete_solvent_molecules_gro(
     // 同步更新 .top [ molecules ] 段
     let remaining_solv = total_solv - to_remove;
     if in_top.is_file() {
-        let top_raw = fs::read_to_string(in_top)?;
+        let top_raw = read_text_file_bounded(in_top, MAX_TEXT_READ_BYTES)?;
         let updated_top = update_top_molecules_count(&top_raw, solvent_resname, remaining_solv);
         fs::write(out_top, updated_top)?;
     }

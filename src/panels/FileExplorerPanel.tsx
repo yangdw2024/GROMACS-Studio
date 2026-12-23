@@ -156,7 +156,8 @@ export const FileExplorerPanel: React.FC<FileExplorerPanelProps> = ({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="过滤文件..."
-            className="gmx-input pl-8 h-7 text-[11.5px]"
+            className="gmx-input h-7 text-[11.5px]"
+            style={{ paddingLeft: 30 }}
           />
         </div>
       </div>

@@ -4,6 +4,7 @@ pub mod mmpbsa;
 pub mod runner;
 pub mod sa;
 pub mod targets;
+pub mod text;
 pub mod validation;
 pub mod xvg;
 

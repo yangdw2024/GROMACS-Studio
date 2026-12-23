@@ -224,7 +224,7 @@ impl GmxMcpServer {
         Ok(CallToolResult::success(vec![Content::json(self.jobs.list())?]))
     }
 
-    #[tool(description = "Cancel a Local job in this MCP session. Remote cancellation is unavailable.")]
+    #[tool(description = "Cancel an active job by terminating its local direct or WSL/SSH wrapper process. Detached remote HPC descendants must still be verified on the remote host.")]
     async fn cancel_gromacs_job(&self, #[tool(aggr)] params: JobId) -> Result<CallToolResult, McpError> {
         self.jobs.cancel(&params.id).map_err(|e| McpError::invalid_params(e, None))?;
         Ok(CallToolResult::success(vec![Content::text("Cancellation requested; poll job status.")]))

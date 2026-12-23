@@ -14,6 +14,7 @@ import {
   cancelJob,
   getJobLogsSince,
   listJobs,
+  readManifest,
   type JobSnapshot,
 } from "../services/tauriBridge";
 
@@ -44,7 +45,33 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
   const [logFilter, setLogFilter] = useState<"all" | "stdout" | "stderr" | "system">("all");
   const [autoScroll, setAutoScroll] = useState(true);
   const [jobHistory, setJobHistory] = useState<JobSnapshot[]>([]);
+  const [manifestText, setManifestText] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isRunning || !activeJob?.started_at) {
+      setElapsedSec(0);
+      return;
+    }
+    const startMs = Date.parse(activeJob.started_at);
+    const update = () => {
+      if (Number.isFinite(startMs)) {
+        setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning, activeJob?.started_at]);
+
+  useEffect(() => {
+    if (subView === "manifest") {
+      readManifest(workDir)
+        .then((txt) => setManifestText(txt))
+        .catch(() => setManifestText(null));
+    }
+  }, [subView, workDir]);
 
   useEffect(() => {
     if (autoScroll && subView === "live") {
@@ -125,19 +152,31 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
 
         <div className="flex items-center gap-1.5 shrink-0">
           {isRunning && (
-            <button
-              type="button"
-              onClick={onStopActiveJob}
-              className="gmx-btn gmx-btn-sm"
-              style={{
-                backgroundColor: "var(--danger-soft)",
-                borderColor: "var(--danger)",
-                color: "var(--danger)",
-              }}
-            >
-              <Square className="w-3 h-3 fill-current" />
-              停止运行
-            </button>
+            <>
+              <span
+                className="text-[11px] font-mono px-2 py-0.5 rounded whitespace-nowrap"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent)",
+                }}
+              >
+                阶段 {activeJob?.stage ?? 1}/{activeJob?.steps.length ?? 1} · {elapsedSec}s
+                {activeJob?.latest_step != null ? ` · step=${activeJob.latest_step}` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={onStopActiveJob}
+                className="gmx-btn gmx-btn-sm"
+                style={{
+                  backgroundColor: "var(--danger-soft)",
+                  borderColor: "var(--danger)",
+                  color: "var(--danger)",
+                }}
+              >
+                <Square className="w-3 h-3 fill-current" />
+                停止运行
+              </button>
+            </>
           )}
           {subView === "live" && (
             <>
@@ -247,7 +286,7 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase shrink-0"
+                      className="px-2 py-0.5 rounded text-[10px] font-semibold shrink-0"
                       style={{
                         backgroundColor:
                           j.status === "succeeded"
@@ -322,15 +361,30 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
         )}
 
         {subView === "manifest" && (
-          <div className="space-y-1.5 py-1" style={{ color: "var(--text-primary)" }}>
+          <div className="space-y-2 py-1" style={{ color: "var(--text-primary)" }}>
             <div className="font-semibold" style={{ color: "var(--ok)" }}>
               科研安全防线与 -maxwarn 审计记录 (simulation_manifest.json)
             </div>
             <div>• 默认规则：-maxwarn 0（零告警容忍）</div>
             <div>• 审计文件路径：{workDir}/simulation_manifest.json</div>
             <div style={{ color: "var(--text-muted)" }}>
-              任何非 0 的 maxwarn 放行操作都需填写科学依据并自动归档留痕。
+              概念区分：<strong>回滚（Rollback）</strong>恢复覆盖前自动保存的 <code>.bak</code> 备份；<strong>复用（Reuse）</strong>直接加载目录内已有 <code>.xvg / .gro</code> 产物避免重复计算。
             </div>
+            {manifestText ? (
+              <pre
+                className="p-2.5 rounded-lg overflow-auto max-h-40 text-[11px] whitespace-pre-wrap"
+                style={{
+                  backgroundColor: "var(--bg-panel)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                {manifestText}
+              </pre>
+            ) : (
+              <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                当前工作目录暂无 <code>simulation_manifest.json</code> 放行记录（默认严格遵循 -maxwarn 0）。
+              </div>
+            )}
           </div>
         )}
       </div>

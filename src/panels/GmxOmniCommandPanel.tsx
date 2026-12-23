@@ -286,7 +286,7 @@ export const GmxOmniCommandPanel: React.FC<GmxOmniCommandPanelProps> = ({
           }}
         >
           <div
-            className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider flex items-center justify-between"
+            className="px-2 py-1 text-[10.5px] font-semibold tracking-wider flex items-center justify-between"
             style={{ color: "var(--text-muted)" }}
           >
             <span>命令列表 ({filteredCommands.length})</span>

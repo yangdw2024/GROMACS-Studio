@@ -23,11 +23,21 @@ class RootErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-950 text-rose-200 p-6 font-mono text-xs space-y-3">
-          <h1 className="text-base font-bold text-rose-400">
+        <div
+          className="min-h-screen p-6 font-mono text-xs space-y-3"
+          style={{ backgroundColor: "var(--bg-canvas)", color: "var(--danger)" }}
+        >
+          <h1 className="text-base font-bold">
             GROMACS Studio 界面渲染异常
           </h1>
-          <pre className="p-4 rounded-lg bg-slate-900 border border-rose-500/40 overflow-auto whitespace-pre-wrap">
+          <pre
+            className="p-4 rounded-lg overflow-auto whitespace-pre-wrap"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              border: "1px solid var(--danger)",
+              color: "var(--text-primary)",
+            }}
+          >
             {this.state.error?.stack || String(this.state.error)}
           </pre>
         </div>

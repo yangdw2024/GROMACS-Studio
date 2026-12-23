@@ -14,7 +14,7 @@ import {
   ScriptType,
   TEMPLATE_LIST,
 } from "../services/scriptTemplates";
-import { pickFile } from "../services/tauriBridge";
+import { pickFile, readFile } from "../services/tauriBridge";
 
 interface ScriptTabProps {
   lang: Language;
@@ -71,18 +71,32 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
       filterName: "脚本文件",
       extensions: ["sh", "ps1", "bat", "txt"],
     });
-    if (path) {
-      onLog("system", `从本地加载脚本: ${path}`);
+    if (!path) return;
+    try {
+      const text = await readFile(path);
+      if (text) {
+        setScriptText(text);
+        onLog("system", `已从本地加载脚本: ${path}`);
+      } else {
+        onLog("system", `已选择脚本路径: ${path}（浏览器预览模式无法读取本地文件正文）`);
+      }
+    } catch (err) {
+      onLog("stderr", `读取脚本失败 (${path}): ${err}`);
     }
   };
 
   const handleSaveFile = () => {
+    const isBat = scriptType.includes("Batch");
     const ext = scriptType.includes("PowerShell")
       ? "ps1"
-      : scriptType.includes("Batch")
+      : isBat
       ? "bat"
       : "sh";
-    const blob = new Blob([scriptText], { type: "text/plain;charset=utf-8" });
+    // Windows .bat uses CRLF line endings per cross-platform playbook
+    const normalized = isBat
+      ? scriptText.replace(/\r?\n/g, "\r\n")
+      : scriptText.replace(/\r\n/g, "\n");
+    const blob = new Blob([normalized], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -115,15 +129,15 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
   return (
     <div className="space-y-3.5 text-xs">
       {/* Top Controls Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-slate-800 bg-slate-900/80">
+      <div className="gmx-section flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className="text-slate-400 font-medium">
+          <span className="font-medium" style={{ color: "var(--text-secondary)" }}>
             {lang === "zh" ? "脚本类型:" : "Script Type:"}
           </span>
           <select
             value={scriptType}
             onChange={(e) => handleTypeChange(e.target.value as ScriptType)}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 font-mono text-xs focus:border-sky-500 focus:outline-none"
+            className="gmx-select gmx-select-inline font-mono"
           >
             <option value="Shell 命令">Shell 命令 (Linux / WSL2)</option>
             <option value="PowerShell (.ps1)">PowerShell (.ps1)</option>
@@ -131,34 +145,30 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleLoadFile}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5 transition"
-          >
-            <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={handleLoadFile} className="gmx-btn gmx-btn-sm">
+            <FolderOpen className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
             <span>{lang === "zh" ? "加载脚本" : "Load"}</span>
           </button>
 
-          <button
-            onClick={handleSaveFile}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center gap-1.5 transition"
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-400" />
+          <button type="button" onClick={handleSaveFile} className="gmx-btn gmx-btn-sm">
+            <Download className="w-3.5 h-3.5" style={{ color: "var(--ok)" }} />
             <span>{lang === "zh" ? "保存脚本" : "Save"}</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setScriptText("")}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 flex items-center gap-1.5 transition"
+            className="gmx-btn gmx-btn-sm"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+            <RotateCcw className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
             <span>{lang === "zh" ? "清空" : "Clear"}</span>
           </button>
 
           <button
+            type="button"
             onClick={handleRunScript}
-            className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold flex items-center gap-1.5 transition shadow-sm"
+            className="gmx-btn gmx-btn-sm gmx-btn-primary"
           >
             <Play className="w-3.5 h-3.5" />
             <span>{lang === "zh" ? "运行脚本" : "Run Script"}</span>
@@ -166,97 +176,86 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
         </div>
       </div>
 
-      {/* 14 Built-in Scientific Workflow Templates (3 Rows matching PyQt5) */}
-      <div className="p-3.5 rounded-xl border border-slate-800 bg-slate-900/60 space-y-2.5">
-        <div className="flex items-center justify-between text-slate-300 text-[11px] font-medium">
-          <span className="flex items-center gap-1.5 text-sky-300">
+      {/* 14 Built-in Scientific Workflow Templates */}
+      <div className="gmx-section space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium">
+          <span className="flex items-center gap-1.5" style={{ color: "var(--accent)" }}>
             <Sparkles className="w-3.5 h-3.5" />
             {lang === "zh"
               ? "内置 14 套标准与科研流程模板 (点击即时载入编辑器)"
               : "14 Standard & Scientific Workflow Templates"}
           </span>
-          <span className="text-slate-500 font-mono">
-            {target.type === "Local" ? "Local Windows" : target.type}
+          <span className="font-mono" style={{ color: "var(--text-muted)" }}>
+            {target.type === "Local" ? "Local Host" : target.type}
           </span>
         </div>
 
-        {/* Row 1: Basic */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {TEMPLATE_LIST.slice(0, 5).map((t) => (
-            <button
-              key={t.key}
-              onClick={() => loadTemplate(t.key)}
-              className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium transition ${
-                activeTemplate === t.key
-                  ? "bg-sky-500/20 border-sky-500 text-sky-200"
-                  : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-slate-100"
-              }`}
-            >
-              {lang === "zh" ? t.nameZh : t.nameEn}
-            </button>
-          ))}
-        </div>
-
-        {/* Row 2: Analysis */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {TEMPLATE_LIST.slice(5, 10).map((t) => (
-            <button
-              key={t.key}
-              onClick={() => loadTemplate(t.key)}
-              className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium transition ${
-                activeTemplate === t.key
-                  ? "bg-amber-500/20 border-amber-500 text-amber-200"
-                  : "bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-slate-100"
-              }`}
-            >
-              {lang === "zh" ? t.nameZh : t.nameEn}
-            </button>
-          ))}
-        </div>
-
-        {/* Row 3: Deep Research ClFFCl Series */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          {TEMPLATE_LIST.slice(10).map((t) => (
-            <button
-              key={t.key}
-              onClick={() => loadTemplate(t.key)}
-              className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium transition ${
-                activeTemplate === t.key
-                  ? "bg-purple-500/20 border-purple-500 text-purple-200"
-                  : "bg-slate-950/70 border-slate-800 text-purple-300/90 hover:border-purple-600/50"
-              }`}
-            >
-              {lang === "zh" ? t.nameZh : t.nameEn}
-            </button>
-          ))}
-
-          <button
-            onClick={() => onLog("system", "自定义模板管理：支持用户持久化保存任意自定义批处理流程")}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30 text-[11px] font-medium ml-auto"
-          >
-            {lang === "zh" ? "管理自定义模板" : "Manage Templates"}
-          </button>
+          {TEMPLATE_LIST.map((t) => {
+            const active = activeTemplate === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => loadTemplate(t.key)}
+                className="gmx-btn gmx-btn-sm whitespace-nowrap"
+                style={
+                  active
+                    ? {
+                        backgroundColor: "var(--accent-soft)",
+                        borderColor: "var(--accent)",
+                        color: "var(--accent)",
+                      }
+                    : undefined
+                }
+              >
+                {lang === "zh" ? t.nameZh : t.nameEn}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Script Editor Area */}
-      <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden flex flex-col">
-        <div className="px-3.5 py-2 border-b border-slate-800/80 bg-slate-900/70 flex items-center justify-between text-[11px] text-slate-400">
+      <div
+        className="rounded-xl overflow-hidden flex flex-col"
+        style={{
+          backgroundColor: "var(--bg-code)",
+          border: "1px solid var(--border-subtle)",
+        }}
+      >
+        <div
+          className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+          style={{
+            backgroundColor: "var(--bg-subtle)",
+            borderBottom: "1px solid var(--border-subtle)",
+            color: "var(--text-secondary)",
+          }}
+        >
           <div className="flex items-center gap-2">
-            <FileCode2 className="w-3.5 h-3.5 text-sky-400" />
-            <span className="font-semibold text-slate-200">
+            <FileCode2 className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+            <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
               {lang === "zh" ? "脚本代码编辑与命令编排" : "Script Code & Pipeline Editor"}
             </span>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+            <span
+              className="text-[10px] font-mono px-2 py-0.5 rounded"
+              style={{
+                backgroundColor: "var(--bg-panel)",
+                border: "1px solid var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
               {scriptType}
             </span>
           </div>
           <button
+            type="button"
             onClick={() => {
               navigator.clipboard.writeText(scriptText);
               onLog("system", "脚本已复制到剪贴板");
             }}
-            className="flex items-center gap-1 hover:text-slate-200 transition"
+            className="flex items-center gap-1 hover:underline transition"
+            style={{ color: "var(--accent)" }}
           >
             <Copy className="w-3 h-3" />
             <span>{lang === "zh" ? "复制脚本" : "Copy"}</span>
@@ -268,7 +267,11 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
           value={scriptText}
           onChange={(e) => setScriptText(e.target.value)}
           spellCheck={false}
-          className="w-full bg-slate-950 p-4 font-mono text-[12px] leading-relaxed text-sky-100 selection:bg-sky-500/30 focus:outline-none resize-y"
+          className="w-full p-4 font-mono text-[12px] leading-relaxed focus:outline-none resize-y"
+          style={{
+            backgroundColor: "var(--bg-code)",
+            color: "var(--text-primary)",
+          }}
           placeholder="# 在上方点击模板快速填入，或直接编写自定义命令..."
         />
       </div>

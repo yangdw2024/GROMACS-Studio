@@ -35,9 +35,12 @@ export const AdvancedSamplingTab: React.FC<AdvancedSamplingTabProps> = ({ lang, 
 
   return (
     <div className="space-y-4 text-xs">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-        <div className="font-semibold text-slate-200 flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-sky-400" />
+      <div className="gmx-section space-y-3">
+        <div
+          className="font-semibold flex items-center gap-2"
+          style={{ color: "var(--text-primary)" }}
+        >
+          <Sliders className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
           <span>
             {lang === "zh"
               ? "MDP 参数生成器 & PLUMED 增强采样 (MetaD / ABF)"
@@ -45,62 +48,62 @@ export const AdvancedSamplingTab: React.FC<AdvancedSamplingTabProps> = ({ lang, 
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(145px,1fr))] gap-2.5">
           <label className="space-y-1">
-            <span className="text-slate-400">Temperature (K)</span>
+            <span className="gmx-label">Temperature (K)</span>
             <input
               type="number"
               value={tempK}
               onChange={(e) => setTempK(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-400">nsteps</span>
+            <span className="gmx-label">nsteps</span>
             <input
               type="number"
               value={nsteps}
               onChange={(e) => setNsteps(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-400">dt (ps)</span>
+            <span className="gmx-label">dt (ps)</span>
             <input
               type="number"
               step={0.001}
               value={dt}
               onChange={(e) => setDt(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-400">tau_t (ps)</span>
+            <span className="gmx-label">tau_t (ps)</span>
             <input
               type="number"
               step={0.05}
               value={tauT}
               onChange={(e) => setTauT(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2.5">
           <label className="space-y-1">
-            <span className="text-slate-400">Annealing Temps (K)</span>
+            <span className="gmx-label">Annealing Temps (K)</span>
             <input
               value={annealTemps}
               onChange={(e) => setAnnealTemps(e.target.value)}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-400">Annealing Times (ps)</span>
+            <span className="gmx-label">Annealing Times (ps)</span>
             <input
               value={annealTimes}
               onChange={(e) => setAnnealTimes(e.target.value)}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
         </div>
@@ -114,25 +117,41 @@ export const AdvancedSamplingTab: React.FC<AdvancedSamplingTabProps> = ({ lang, 
             { id: "anneal", label: "anneal.mdp" },
             { id: "plumed_metad", label: "PLUMED MetaD" },
             { id: "plumed_abf", label: "PLUMED ABF" },
-          ].map((btn) => (
-            <button
-              key={btn.id}
-              onClick={() => generate(btn.id)}
-              className={`px-3 py-1.5 rounded-lg border font-mono text-[11px] flex items-center gap-1 ${
-                kind === btn.id
-                  ? "bg-sky-500/20 border-sky-500 text-sky-200"
-                  : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
-              }`}
-            >
-              <Flame className="w-3 h-3 text-amber-400" />
-              {btn.label}
-            </button>
-          ))}
+          ].map((btn) => {
+            const active = kind === btn.id;
+            return (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => generate(btn.id)}
+                className="gmx-btn gmx-btn-sm font-mono whitespace-nowrap"
+                style={
+                  active
+                    ? {
+                        backgroundColor: "var(--accent-soft)",
+                        borderColor: "var(--accent)",
+                        color: "var(--accent)",
+                      }
+                    : undefined
+                }
+              >
+                <Flame className="w-3 h-3" style={{ color: "var(--warn)" }} />
+                {btn.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {preview && (
-        <pre className="rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-[11px] text-emerald-200 overflow-x-auto max-h-72">
+        <pre
+          className="rounded-xl p-4 font-mono text-[11px] overflow-x-auto max-h-72"
+          style={{
+            backgroundColor: "var(--bg-code)",
+            border: "1px solid var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
           {preview}
         </pre>
       )}

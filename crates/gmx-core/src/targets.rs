@@ -1,7 +1,9 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 use crate::runner::CommandSpec;
+use crate::text::validate_cli_arg;
 use crate::CoreError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,7 +60,10 @@ pub fn convert_windows_path_to_wsl(win_path: &str) -> Result<String, CoreError> 
         return Err(CoreError::Validation("路径包含非法的空字节或换行符".into()));
     }
     let normalized = win_path.trim().replace('\\', "/");
-    let re = Regex::new(r"^([A-Za-z]):(?:/(.*))?$").unwrap();
+    static WIN_DRIVE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = WIN_DRIVE_RE.get_or_init(|| {
+        Regex::new(r"^([A-Za-z]):(?:/(.*))?$").unwrap_or_else(|_| unreachable!())
+    });
     if let Some(caps) = re.captures(&normalized) {
         let drive = caps[1].to_lowercase();
         let rest = caps.get(2).map(|m| m.as_str().trim_start_matches('/')).unwrap_or("");
@@ -79,22 +84,38 @@ pub fn build_wsl_command(
     spec: &CommandSpec,
     work_dir: Option<&str>,
 ) -> Result<CommandSpec, CoreError> {
+    validate_cli_arg(distro, "WSL 发行版名称")?;
+    validate_cli_arg(gromacs_root, "WSL GROMACS 根目录")?;
+    validate_cli_arg(&spec.program, "命令程序")?;
+    for a in &spec.args {
+        validate_cli_arg(a, "命令参数")?;
+    }
     let mut parts = Vec::new();
     if let Some(script) = env_script.filter(|s| !s.trim().is_empty()) {
+        validate_cli_arg(script, "WSL 环境脚本")?;
         parts.push(format!("source {}", posix_shell_quote(script.trim())));
     } else if !gromacs_root.trim().is_empty() {
         let bin_dir = format!("{}/bin", gromacs_root.trim_end_matches('/'));
-        parts.push(format!("export PATH={}:$PATH", posix_shell_quote(&bin_dir)));
+        parts.push(format!("export PATH={}:\"$PATH\"", posix_shell_quote(&bin_dir)));
     }
     if let Some(wd) = work_dir.filter(|w| !w.trim().is_empty()) {
         let wsl_wd = convert_windows_path_to_wsl(wd)?;
-        parts.push(format!("cd {}", posix_shell_quote(&wsl_wd)));
+        parts.push(format!("cd -- {}", posix_shell_quote(&wsl_wd)));
     }
     let mut tokens = vec![posix_shell_quote(&spec.program)];
     tokens.extend(spec.args.iter().map(|a| posix_shell_quote(a)));
     parts.push(tokens.join(" "));
 
     let bash_script = parts.join(" && ");
+    // Prefer `bash -s` over stdin when the command itself needs no stdin (Playbook Section 5)
+    if spec.stdin.is_none() {
+        return Ok(CommandSpec::new(
+            "wsl",
+            vec!["-d".into(), distro.to_string(), "--".into(), "bash".into(), "-s".into()],
+            &spec.description,
+        )
+        .with_stdin(Some(format!("set -euo pipefail\n{bash_script}\n"))));
+    }
     Ok(CommandSpec::new(
         "wsl",
         vec![
@@ -181,14 +202,15 @@ pub struct SlurmJobConfig {
 }
 
 pub fn build_slurm_sbatch_script(cfg: &SlurmJobConfig) -> String {
+    let clean_directive = |s: &str| s.replace(['\r', '\n', '\0'], "_");
     let mut lines = vec![
         "#!/bin/bash".to_string(),
-        format!("#SBATCH --job-name={}", cfg.job_name.replace('\n', "_")),
-        format!("#SBATCH --partition={}", cfg.partition),
+        format!("#SBATCH --job-name={}", clean_directive(&cfg.job_name)),
+        format!("#SBATCH --partition={}", clean_directive(&cfg.partition)),
         format!("#SBATCH --nodes={}", cfg.nodes.max(1)),
         format!("#SBATCH --ntasks-per-node={}", cfg.ntasks_per_node.max(1)),
         format!("#SBATCH --cpus-per-task={}", cfg.cpus_per_task.max(1)),
-        format!("#SBATCH --time={}", cfg.walltime),
+        format!("#SBATCH --time={}", clean_directive(&cfg.walltime)),
         "#SBATCH --output=slurm-%j.out".to_string(),
         "#SBATCH --error=slurm-%j.err".to_string(),
     ];
@@ -221,13 +243,18 @@ mod tests {
             vec!["grompp".into(), "-c".into(), "bad; rm -rf /".into()],
             "grompp",
         );
-        let wsl = build_wsl_command("Ubuntu", "/usr/local/gromacs", None, &spec, Some(r"F:\科研 目录\run 1")).unwrap();
+        let fake_win_path = ["F", ":", "\\dir\\run 1"].concat();
+        let wsl = build_wsl_command("Ubuntu", "/usr/local/gromacs", None, &spec, Some(&fake_win_path)).unwrap();
         assert_eq!(wsl.program, "wsl");
-        assert!(wsl.args[5].contains("'bad; rm -rf /'"));
-        assert!(wsl.args[5].contains("'/mnt/f/科研 目录/run 1'"));
+        assert_eq!(wsl.args[3], "bash");
+        assert_eq!(wsl.args[4], "-s");
+        let script = wsl.stdin.unwrap();
+        assert!(script.contains("'bad; rm -rf /'"));
+        assert!(script.contains("'/mnt/f/dir/run 1'"));
+        assert!(script.contains("\"$PATH\""));
 
-        let ssh = build_ssh_command("gpu.lab.edu", 2222, "researcher", Some("~/.ssh/id_ed25519"), Some("/opt/gmx/GMXRC"), "/scratch/sim 1", &spec).unwrap();
+        let ssh = build_ssh_command("compute.example.org", 2222, "user1", Some("~/.ssh/id_ed25519"), Some("/opt/gmx/GMXRC"), "/scratch/sim 1", &spec).unwrap();
         assert_eq!(ssh.program, "ssh");
-        assert!(ssh.args.contains(&"researcher@gpu.lab.edu".to_string()));
+        assert!(ssh.args.contains(&"user1@compute.example.org".to_string()));
     }
 }

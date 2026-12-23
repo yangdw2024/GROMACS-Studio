@@ -775,7 +775,7 @@ export const MdPipelineTab: React.FC<MdPipelineTabProps> = ({
               {!railCollapsed && (
                 <div className="flex items-center gap-1.5 truncate">
                   <span
-                    className="text-[11px] font-semibold uppercase tracking-wide truncate"
+                    className="text-[11px] font-semibold tracking-wide truncate"
                     style={{ color: "var(--text-muted)" }}
                   >
                     MD 12 步流程

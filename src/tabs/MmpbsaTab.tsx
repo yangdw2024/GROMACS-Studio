@@ -44,9 +44,12 @@ export const MmpbsaTab: React.FC<MmpbsaTabProps> = ({ lang, onLog }) => {
 
   return (
     <div className="space-y-4 text-xs">
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-        <div className="font-semibold text-slate-200 flex items-center gap-2">
-          <Calculator className="w-4 h-4 text-sky-400" />
+      <div className="gmx-section space-y-3">
+        <div
+          className="font-semibold flex items-center gap-2"
+          style={{ color: "var(--text-primary)" }}
+        >
+          <Calculator className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
           <span>
             {lang === "zh"
               ? "gmx_MMPBSA 结合自由能 (ps -> 1-based 帧索引自动换算)"
@@ -54,86 +57,79 @@ export const MmpbsaTab: React.FC<MmpbsaTabProps> = ({ lang, onLog }) => {
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(145px,1fr))] gap-2.5">
           <label className="space-y-1">
-            <span className="text-slate-400">Start (ps)</span>
+            <span className="gmx-label">Start (ps)</span>
             <input
               type="number"
               value={startPs}
               onChange={(e) => setStartPs(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-400">End (ps)</span>
+            <span className="gmx-label">End (ps)</span>
             <input
               type="number"
               value={endPs}
               onChange={(e) => setEndPs(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
           <label className="space-y-1">
-            <span className="text-slate-400">traj dt (ps)</span>
+            <span className="gmx-label">traj dt (ps)</span>
             <input
               type="number"
               value={dtPs}
               onChange={(e) => setDtPs(Number(e.target.value))}
-              className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 font-mono text-slate-100"
+              className="gmx-input font-mono"
             />
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 pt-1 text-slate-300">
-          <label className="flex items-center gap-1.5">
+        <div
+          className="flex flex-wrap items-center gap-4 pt-1"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <label className="flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.enable_gb}
               onChange={(e) => setCfg({ ...cfg, enable_gb: e.target.checked })}
-              className="accent-sky-500"
             />
             GB (igb={cfg.igb})
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.enable_pb}
               onChange={(e) => setCfg({ ...cfg, enable_pb: e.target.checked })}
-              className="accent-sky-500"
             />
             PB
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.enable_ie}
               onChange={(e) => setCfg({ ...cfg, enable_ie: e.target.checked })}
-              className="accent-sky-500"
             />
             IE Entropy
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
               checked={cfg.enable_decomp}
               onChange={(e) => setCfg({ ...cfg, enable_decomp: e.target.checked })}
-              className="accent-sky-500"
             />
             Residue Decomp
           </label>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={convertFrames}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
-          >
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={convertFrames} className="gmx-btn">
             {lang === "zh" ? "换算帧范围" : "Convert ps -> Frames"} ({cfg.startframe}~{cfg.endframe})
           </button>
-          <button
-            onClick={generateIn}
-            className="px-3.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold flex items-center gap-1.5"
-          >
+          <button type="button" onClick={generateIn} className="gmx-btn gmx-btn-primary">
             <FileCode2 className="w-3.5 h-3.5" />
             {lang === "zh" ? "生成 mmpbsa.in" : "Generate mmpbsa.in"}
           </button>
@@ -141,7 +137,14 @@ export const MmpbsaTab: React.FC<MmpbsaTabProps> = ({ lang, onLog }) => {
       </div>
 
       {mmpbsaIn && (
-        <pre className="rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-[11px] text-sky-200 overflow-x-auto">
+        <pre
+          className="rounded-xl p-4 font-mono text-[11px] overflow-x-auto"
+          style={{
+            backgroundColor: "var(--bg-code)",
+            border: "1px solid var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
           {mmpbsaIn}
         </pre>
       )}

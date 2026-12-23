@@ -30,6 +30,9 @@ Thumbs.db
 *.pem
 scratch/
 *.zip
+__pycache__/
+*.pyc
+*.bak
 
 # Simulation test run outputs
 demo_run/

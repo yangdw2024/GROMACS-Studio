@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+use crate::text::{read_text_file_bounded, validate_cli_arg, MAX_TEXT_READ_BYTES};
 use crate::validation::{validate_gro_structure, validate_maxwarn, ValidationStatus};
 use crate::CoreError;
 
@@ -235,7 +236,12 @@ pub fn build_analysis_command(
     let mut stdin_in: Option<String> = None;
     let step_name: &str;
 
-    match key {
+    let canonical_key = match key {
+        "rmsd" => "rms",
+        other => other,
+    };
+
+    match canonical_key {
         "energy" => {
             step_name = "能量分析";
             let terms = if sel.trim().is_empty() { "Potential" } else { sel.trim() };
@@ -255,32 +261,32 @@ pub fn build_analysis_command(
             }
         }
         "rms" | "rmsf" | "gyrate" | "sasa" | "density" | "msd" | "hbond" | "rdf" | "distance" | "angle"
-        | "pairdist" | "covar" | "eigenvalue" | "principal" | "trajectory" | "cluster" | "saltbr" | "do_dssp" => {
-            step_name = key;
+        | "pairdist" | "covar" | "eigenvalue" | "principal" | "trajectory" | "cluster" | "saltbr" | "do_dssp"
+        | "mindist" | "rama" | "anaeig" | "sham" | "dipdip" => {
+            step_name = canonical_key;
             args.extend([
-                key.into(),
+                canonical_key.into(),
                 "-s".into(),
                 tpr.into(),
                 "-f".into(),
                 xtc.into(),
             ]);
             if !out.is_empty() {
-                let flag = if key == "msd" {
-                    "-o"
-                } else if key == "distance" {
-                    "-oav"
-                } else if key == "angle" {
-                    "-ov"
-                } else {
-                    "-o"
+                let flag = match canonical_key {
+                    "distance" => "-oav",
+                    "angle" => "-ov",
+                    "mindist" => "-od",
+                    _ => "-o",
                 };
                 args.extend([flag.into(), out.into()]);
             }
-            if key == "msd" {
+            if canonical_key == "msd" {
                 args.extend(["-trestart".into(), "100".into()]);
             }
             if !sel.trim().is_empty() {
-                if !ref_grp.trim().is_empty() && matches!(key, "rms" | "rdf" | "hbond" | "pairdist" | "covar") {
+                if !ref_grp.trim().is_empty()
+                    && matches!(canonical_key, "rms" | "rdf" | "hbond" | "pairdist" | "covar" | "mindist")
+                {
                     stdin_in = Some(format!("{}\n{}\n", ref_grp.trim(), sel.trim()));
                 } else {
                     stdin_in = Some(format!("{}\n", sel.trim()));
@@ -291,11 +297,17 @@ pub fn build_analysis_command(
         _ => return None,
     }
 
+    if validate_cli_arg(gmx, "gmx").is_err()
+        || args.iter().any(|a| validate_cli_arg(a, "arg").is_err())
+    {
+        return None;
+    }
+
     Some(CommandSpec::new(gmx, args, step_name).with_stdin(stdin_in))
 }
 
 pub fn parse_ndx_groups(ndx_path: &Path) -> Vec<(usize, String)> {
-    let Ok(content) = std::fs::read_to_string(ndx_path) else {
+    let Ok(content) = read_text_file_bounded(ndx_path, MAX_TEXT_READ_BYTES) else {
         return Vec::new();
     };
     let mut groups = Vec::new();
@@ -385,6 +397,17 @@ mod tests {
             let idx = gc.args.iter().position(|a| a == "-maxwarn").unwrap();
             assert_eq!(gc.args[idx + 1], "0");
         }
+    }
+
+    #[test]
+    fn test_analysis_aliases_rmsd_mindist_rama() {
+        let wd = Path::new(".");
+        let rmsd = build_analysis_command("rmsd", "gmx", "md.tpr", "md.xtc", "", "", wd, 0.0, 0.0, 0.0, "Backbone", "Backbone", "rmsd.xvg").unwrap();
+        assert_eq!(rmsd.args[0], "rms");
+        let mindist = build_analysis_command("mindist", "gmx", "md.tpr", "md.xtc", "", "", wd, 0.0, 0.0, 0.0, "Protein", "SOL", "mindist.xvg").unwrap();
+        assert_eq!(mindist.args[0], "mindist");
+        assert!(mindist.args.contains(&"-od".to_string()));
+        assert!(build_analysis_command("rama", "gmx", "md.tpr", "md.xtc", "", "", wd, 0.0, 0.0, 0.0, "Protein", "", "rama.xvg").is_some());
     }
 
     #[test]

@@ -12,6 +12,7 @@ import {
 import * as $3Dmol from "3dmol";
 import type { Structure3DData, ThemeMode, WorkspaceOverview } from "../types/gromacs";
 import { loadStructure3D, pickFile } from "../services/tauriBridge";
+import { autoContrastTextColor } from "../utils/appearance";
 
 interface MoleculeViewport3DProps {
   workDir: string;
@@ -22,9 +23,34 @@ interface MoleculeViewport3DProps {
   onLog: (stream: "stdout" | "stderr" | "system", text: string) => void;
 }
 
-type RenderStyle = "ballstick" | "stick" | "cartoon" | "sphere" | "line";
+type RenderStyle = "ballstick" | "licorice" | "stick" | "cartoon" | "sphere" | "line";
 type ColorScheme = "default" | "chain" | "residue" | "spectrum";
 type CanvasBg = "auto" | "white" | "dark" | "black";
+type LabelScope = "off" | "heavy" | "all";
+
+function resolveThemeCanvasBg(theme: ThemeMode): string {
+  switch (theme) {
+    case "light":
+      return "#f8fafc";
+    case "ivory":
+      return "#faf7f2";
+    case "cyan":
+      return "#eef6f8";
+    case "nord":
+      return "#2e3440";
+    case "graphite":
+      return "#14171d";
+    case "emerald":
+      return "#121715";
+    case "amber":
+      return "#161411";
+    case "obsidian":
+      return "#050507";
+    case "midnight":
+    default:
+      return "#0c1324";
+  }
+}
 
 function joinPath(dir: string, file: string): string {
   if (!file) return dir;
@@ -54,6 +80,7 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
   const [canvasBg, setCanvasBg] = useState<CanvasBg>("auto");
   const [enableZCut, setEnableZCut] = useState(false);
   const [zCutRatio, setZCutRatio] = useState(0.75);
+  const [labelScope, setLabelScope] = useState<LabelScope>("off");
   const [pickedAtomInfo, setPickedAtomInfo] = useState<string>("");
 
   const availableFiles = [
@@ -95,8 +122,13 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
   };
 
   useEffect(() => {
+    // Explicitly clear previous molecule's selection/overlays on structure switch
+    setPickedAtomInfo("");
+    setError(null);
     if (activeStructureFile) {
       reloadStructure(activeStructureFile);
+    } else {
+      setData(null);
     }
   }, [workDir, activeStructureFile]);
 
@@ -106,14 +138,7 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
     if (!el) return;
 
     const viewer = ($3Dmol as any).createViewer(el, {
-      backgroundColor:
-        theme === "light"
-          ? "#f8fafc"
-          : theme === "ivory"
-          ? "#faf7f2"
-          : theme === "nord"
-          ? "#2e3440"
-          : "#11151d",
+      backgroundColor: resolveThemeCanvasBg(theme),
       antialias: true,
     });
     viewerRef.current = viewer;
@@ -151,15 +176,7 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
         ? "#05070a"
         : canvasBg === "dark"
         ? "#181c24"
-        : theme === "light"
-        ? "#f8fafc"
-        : theme === "ivory"
-        ? "#faf7f2"
-        : theme === "graphite"
-        ? "#14171d"
-        : theme === "nord"
-        ? "#2e3440"
-        : "#0c1324";
+        : resolveThemeCanvasBg(theme);
 
     viewer.setBackgroundColor(bgHex, 1.0);
     viewer.clear();
@@ -184,6 +201,12 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
 
     let soluteStyle: Record<string, any>;
     switch (renderStyle) {
+      case "licorice":
+        soluteStyle = {
+          stick: { radius: 0.16, ...colorSpec },
+          sphere: { radius: 0.16, ...colorSpec },
+        };
+        break;
       case "stick":
         soluteStyle = { stick: { radius: 0.18, ...colorSpec } };
         break;
@@ -257,6 +280,25 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
       });
     }
 
+    // Independent atom labels (OFF by default, never overrides user scope choice)
+    if (labelScope !== "off") {
+      const targetAtoms = model
+        .selectedAtoms(soluteSel)
+        .filter((a: any) => (labelScope === "heavy" ? a.elem !== "H" : true));
+      const labelFg = autoContrastTextColor(bgHex);
+      for (const atom of targetAtoms) {
+        viewer.addLabel(atom.atom || atom.elem, {
+          position: { x: atom.x, y: atom.y, z: atom.z },
+          fontSize: 10,
+          fontColor: labelFg,
+          backgroundColor: bgHex,
+          backgroundOpacity: 0.65,
+          borderThickness: 0,
+          inFront: true,
+        });
+      }
+    }
+
     // Click atom to inspect
     model.setClickable({}, true, (atom: any) => {
       if (!atom) return;
@@ -276,8 +318,21 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
     canvasBg,
     enableZCut,
     zCutRatio,
+    labelScope,
     theme,
   ]);
+
+  const applyViewPreset = (preset: "front" | "side" | "top" | "reset") => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    viewer.zoomTo();
+    if (preset === "side") {
+      viewer.rotate(90, "y");
+    } else if (preset === "top") {
+      viewer.rotate(90, "x");
+    }
+    viewer.render();
+  };
 
   const handleExportPng = () => {
     const viewer = viewerRef.current;
@@ -360,10 +415,22 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
           title="渲染样式"
         >
           <option value="ballstick">球棍 (Ball & Stick)</option>
+          <option value="licorice">甘草棒 (Licorice 0.16Å)</option>
           <option value="stick">棍状 (Stick)</option>
           <option value="cartoon">飘带 (Cartoon)</option>
           <option value="sphere">范德华球 (Sphere)</option>
           <option value="line">线框 (Line)</option>
+        </select>
+
+        <select
+          value={labelScope}
+          onChange={(e) => setLabelScope(e.target.value as LabelScope)}
+          className="gmx-select gmx-select-inline h-7 text-[11.5px]"
+          title="原子标签（与着色独立开关，默认关闭）"
+        >
+          <option value="off">标签: 关</option>
+          <option value="heavy">标签: 非氢</option>
+          <option value="all">标签: 全部</option>
         </select>
 
         <select
@@ -431,18 +498,39 @@ export const MoleculeViewport3D: React.FC<MoleculeViewport3DProps> = ({
           <option value="black">背景: 纯黑</option>
         </select>
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
             type="button"
-            onClick={() => {
-              viewerRef.current?.zoomTo();
-              viewerRef.current?.render();
-            }}
+            onClick={() => applyViewPreset("front")}
+            className="gmx-btn gmx-btn-sm px-2"
+            title="正视图"
+          >
+            正
+          </button>
+          <button
+            type="button"
+            onClick={() => applyViewPreset("side")}
+            className="gmx-btn gmx-btn-sm px-2"
+            title="侧视图"
+          >
+            侧
+          </button>
+          <button
+            type="button"
+            onClick={() => applyViewPreset("top")}
+            className="gmx-btn gmx-btn-sm px-2"
+            title="顶视图"
+          >
+            顶
+          </button>
+          <button
+            type="button"
+            onClick={() => applyViewPreset("reset")}
             className="gmx-btn gmx-btn-sm"
             title="重置居中视角"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            居中
+            复位
           </button>
           <button
             type="button"

@@ -2,8 +2,9 @@
 @import "dockview-react/dist/styles/dockview.css";
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   GROMACS Studio Design System — 5 Scientific Workbench Themes (Arial + YaHei)
-   Themes: light (Lab Light), ivory (Ivory Paper), graphite, nord, midnight
+   GROMACS Studio Design System — 9 Scientific Workbench Themes (Arial + YaHei)
+   Light: light, ivory, cyan
+   Dark:  graphite, nord, midnight, emerald, amber, obsidian
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root,
@@ -11,6 +12,8 @@
   color-scheme: light;
   --font-sans: "Arial", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", "Consolas", monospace;
+  --ui-font-size: 14px;
+  --ui-font-scale: 1;
 
   --bg-canvas: #eef1f5;
   --bg-panel: #ffffff;
@@ -190,6 +193,150 @@
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
+[data-theme="cyan"] {
+  color-scheme: light;
+  --bg-canvas: #eef6f8;
+  --bg-panel: #ffffff;
+  --bg-subtle: #f1f8fa;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-hover: #e2f1f5;
+  --bg-active: #d9eff5;
+  --bg-code: #f0f6f8;
+
+  --border-subtle: #cfe4ea;
+  --border-strong: #b4d4de;
+  --border-focus: #0891b2;
+
+  --text-primary: #0f2530;
+  --text-secondary: #375766;
+  --text-muted: #5a7a89;
+  --text-inverse: #ffffff;
+
+  --accent: #0891b2;
+  --accent-hover: #0e7490;
+  --accent-soft: rgba(8, 145, 178, 0.11);
+  --accent-border: rgba(8, 145, 178, 0.38);
+
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.11);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.11);
+
+  --shadow-sm: 0 1px 2px rgba(15, 37, 48, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 37, 48, 0.12);
+}
+
+[data-theme="emerald"] {
+  color-scheme: dark;
+  --bg-canvas: #121514;
+  --bg-panel: #181c1a;
+  --bg-subtle: #1f2422;
+  --bg-elevated: #232926;
+  --bg-input: #141816;
+  --bg-hover: #28302c;
+  --bg-active: #1b362d;
+  --bg-code: #101312;
+
+  --border-subtle: #2a312e;
+  --border-strong: #39443f;
+  --border-focus: #10b981;
+
+  --text-primary: #eef2f0;
+  --text-secondary: #aab6b0;
+  --text-muted: #788680;
+  --text-inverse: #051610;
+
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-soft: rgba(16, 185, 129, 0.15);
+  --accent-border: rgba(16, 185, 129, 0.4);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+[data-theme="amber"] {
+  color-scheme: dark;
+  --bg-canvas: #141311;
+  --bg-panel: #1b1916;
+  --bg-subtle: #23201c;
+  --bg-elevated: #28241f;
+  --bg-input: #161411;
+  --bg-hover: #302b25;
+  --bg-active: #3a2d1a;
+  --bg-code: #11100e;
+
+  --border-subtle: #2f2a24;
+  --border-strong: #423a31;
+  --border-focus: #f59e0b;
+
+  --text-primary: #f3f0ea;
+  --text-secondary: #b8aea0;
+  --text-muted: #867b6c;
+  --text-inverse: #1a1102;
+
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.15);
+  --accent-border: rgba(245, 158, 11, 0.4);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.16);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+  --bg-canvas: #050507;
+  --bg-panel: #0c0d10;
+  --bg-subtle: #14151a;
+  --bg-elevated: #1a1c23;
+  --bg-input: #090a0d;
+  --bg-hover: #21242d;
+  --bg-active: #27223d;
+  --bg-code: #07080a;
+
+  --border-subtle: #22252e;
+  --border-strong: #343846;
+  --border-focus: #a78bfa;
+
+  --text-primary: #f1f2f6;
+  --text-secondary: #a8adbd;
+  --text-muted: #727789;
+  --text-inverse: #090517;
+
+  --accent: #a78bfa;
+  --accent-hover: #c4b5fd;
+  --accent-soft: rgba(167, 139, 250, 0.16);
+  --accent-border: rgba(167, 139, 250, 0.42);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, 0.15);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.65);
+}
+
 html,
 body,
 #root {
@@ -204,7 +351,9 @@ body,
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  text-rendering: auto;
 }
 
 code,

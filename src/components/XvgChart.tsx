@@ -32,7 +32,10 @@ export const XvgChart: React.FC<XvgChartProps> = ({ data }) => {
 
   if (!data || !bounds) {
     return (
-      <div className="h-64 rounded-xl border border-dashed border-slate-700 flex items-center justify-center text-xs text-slate-400">
+      <div
+        className="h-64 rounded-xl border border-dashed flex items-center justify-center text-xs"
+        style={{ borderColor: "var(--border-strong)", color: "var(--text-muted)" }}
+      >
         No XVG data loaded
       </div>
     );
@@ -51,10 +54,17 @@ export const XvgChart: React.FC<XvgChartProps> = ({ data }) => {
   const hoveredPt = hoverIdx !== null ? firstSeries[hoverIdx] : null;
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+    <div
+      className="rounded-xl p-3"
+      style={{
+        backgroundColor: "#ffffff",
+        border: "1px solid var(--border-subtle)",
+        color: "#0f172a",
+      }}
+    >
       <div className="flex items-center justify-between mb-2">
-        <div className="text-xs font-semibold text-slate-200">{data.title}</div>
-        <div className="flex items-center gap-3 text-[11px] text-slate-300">
+        <div className="text-xs font-bold" style={{ color: "#0f172a" }}>{data.title}</div>
+        <div className="flex items-center gap-3 text-[11px]" style={{ color: "#334155" }}>
           {data.series.map((s, idx) => (
             <span key={s.label} className="flex items-center gap-1.5">
               <span
@@ -66,9 +76,12 @@ export const XvgChart: React.FC<XvgChartProps> = ({ data }) => {
           ))}
         </div>
       </div>
+      <div className="w-full max-w-full overflow-hidden">
       <svg
+        width={W}
+        height={H}
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-56 select-none"
+        className="w-full h-auto block select-none"
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const relX = ((e.clientX - rect.left) / rect.width) * W - pad.l;
@@ -86,8 +99,8 @@ export const XvgChart: React.FC<XvgChartProps> = ({ data }) => {
           const val = bounds.maxY - (bounds.maxY - bounds.minY) * t;
           return (
             <g key={t}>
-              <line x1={pad.l} y1={y} x2={W - pad.r} y2={y} stroke="#1e293b" strokeWidth={1} />
-              <text x={pad.l - 6} y={y + 3} textAnchor="end" fontSize="10" fill="#94a3b8">
+              <line x1={pad.l} y1={y} x2={W - pad.r} y2={y} stroke="#e2e8f0" strokeWidth={1} />
+              <text x={pad.l - 6} y={y + 3} textAnchor="end" fontSize="10" fill="#334155">
                 {val.toFixed(2)}
               </text>
             </g>
@@ -123,7 +136,7 @@ export const XvgChart: React.FC<XvgChartProps> = ({ data }) => {
           </g>
         )}
 
-        <text x={W / 2} y={H - 8} textAnchor="middle" fontSize="10" fill="#94a3b8">
+        <text x={W / 2} y={H - 8} textAnchor="middle" fontSize="10" fill="#334155">
           {data.x_label}
         </text>
         <text
@@ -131,14 +144,15 @@ export const XvgChart: React.FC<XvgChartProps> = ({ data }) => {
           y={H / 2}
           textAnchor="middle"
           fontSize="10"
-          fill="#94a3b8"
+          fill="#334155"
           transform={`rotate(-90 14 ${H / 2})`}
         >
           {data.y_label}
         </text>
       </svg>
+      </div>
       {hoveredPt && (
-        <div className="mt-1 text-[11px] font-mono text-sky-300 text-right">
+        <div className="mt-1 text-[11px] font-mono text-right" style={{ color: "#1d4ed8" }}>
           x={hoveredPt[0].toFixed(2)}, y={hoveredPt[1].toFixed(4)}
         </div>
       )}

@@ -333,10 +333,43 @@ export async function listJobs(): Promise<JobSnapshot[]> {
 
 export async function getJobLogsSince(
   id: string,
-  afterSeq = 0
+  afterSequence = 0
 ): Promise<Array<{ sequence: number; stream: "stdout" | "stderr" | "system"; text: string }>> {
   if (!isTauriRuntime()) return [];
-  return invoke("job_logs_since", { id, afterSeq });
+  return invoke("job_logs_since", { id, afterSequence });
+}
+
+export interface EnvironmentProbe {
+  os: string;
+  arch: string;
+  cpu_threads: number;
+  detected_gmx: string | null;
+  wsl_distros: string[];
+  ssh_hosts: string[];
+}
+
+export async function probeEnvironment(): Promise<EnvironmentProbe> {
+  if (!isTauriRuntime()) {
+    return {
+      os: "browser",
+      arch: "web",
+      cpu_threads: typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 1 : 1,
+      detected_gmx: null,
+      wsl_distros: [],
+      ssh_hosts: [],
+    };
+  }
+  return invoke("probe_environment_cmd");
+}
+
+export async function rollbackBackup(path: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke("rollback_backup_cmd", { path });
+}
+
+export async function readManifest(workDir: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke("read_manifest_cmd", { workDir });
 }
 
 export function cancelJob(id: string): Promise<void> {

@@ -4,8 +4,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use crate::text::{read_file_tail_bounded, read_text_file_bounded, MAX_LOG_TAIL_BYTES, MAX_TEXT_READ_BYTES};
 use crate::CoreError;
+
+const MAX_GRO_ATOMS: usize = 5_000_000;
 
 pub const DEFAULT_MAXWARN: i32 = 0;
 pub const SA_SAFE_MAXWARN: i32 = 5;
@@ -66,6 +70,12 @@ impl ValidationResult {
             self.status = ValidationStatus::Warning;
         }
     }
+
+    fn set_last_summary(&mut self) {
+        if let Some(last) = self.issues.last() {
+            self.summary = last.message.clone();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,9 +97,9 @@ pub struct GroPreview {
     pub z_max: f32,
 }
 
-/// 解析 GRO 文件用于 3D WebGPU/WebGL2 视口预览（支持抽样以保持 60 FPS）
+/// 解析 GRO 文件用于 3D WebGPU/WebGL2 视口预览（支持抽样以保持 60 FPS，带 OOM 防护）
 pub fn parse_gro_preview(gro_path: &Path, max_atoms: usize) -> Result<GroPreview, CoreError> {
-    let content = fs::read_to_string(gro_path)?;
+    let content = read_text_file_bounded(gro_path, MAX_TEXT_READ_BYTES)?;
     let lines: Vec<&str> = content.lines().collect();
     if lines.len() < 3 {
         return Err(CoreError::Validation("GRO 文件行数不足".into()));
@@ -98,7 +108,15 @@ pub fn parse_gro_preview(gro_path: &Path, max_atoms: usize) -> Result<GroPreview
         .trim()
         .parse()
         .map_err(|_| CoreError::Validation("GRO 原子数格式无效".into()))?;
-    if lines.len() < total_atoms + 3 {
+    if total_atoms > MAX_GRO_ATOMS {
+        return Err(CoreError::Validation(format!(
+            "GRO 原子数超过安全上限 ({total_atoms} > {MAX_GRO_ATOMS})"
+        )));
+    }
+    let needed = total_atoms
+        .checked_add(3)
+        .ok_or_else(|| CoreError::Validation("GRO 原子数溢出".into()))?;
+    if lines.len() < needed {
         return Err(CoreError::Validation("GRO 文件原子行数与声明不匹配".into()));
     }
 
@@ -174,11 +192,11 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
         return res;
     }
 
-    let content = match fs::read_to_string(gro_path) {
+    let content = match read_text_file_bounded(gro_path, MAX_TEXT_READ_BYTES) {
         Ok(c) => c,
         Err(e) => {
             res.add_issue("GRO_READ_ERROR", "BLOCKED", &format!("读取 GRO 文件失败: {e}"), "");
-            res.summary = res.issues[0].message.clone();
+            res.set_last_summary();
             return res;
         }
     };
@@ -220,7 +238,7 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
             ),
             "可能发生磁盘写入截断或非法编辑，禁止继承此结构文件。",
         );
-        res.summary = res.issues.last().unwrap().message.clone();
+        res.set_last_summary();
         return res;
     }
 
@@ -233,14 +251,14 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
                 &format!("第 {line_no} 行格式不完整"),
                 "",
             );
-            res.summary = res.issues.last().unwrap().message.clone();
+            res.set_last_summary();
             return res;
         }
         let x: f64 = match line[20..28].trim().parse() {
             Ok(v) => v,
             Err(_) => {
                 res.add_issue("GRO_BAD_COORD", "BLOCKED", &format!("第 {line_no} 行 X 坐标非法"), "");
-                res.summary = res.issues.last().unwrap().message.clone();
+                res.set_last_summary();
                 return res;
             }
         };
@@ -248,7 +266,7 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
             Ok(v) => v,
             Err(_) => {
                 res.add_issue("GRO_BAD_COORD", "BLOCKED", &format!("第 {line_no} 行 Y 坐标非法"), "");
-                res.summary = res.issues.last().unwrap().message.clone();
+                res.set_last_summary();
                 return res;
             }
         };
@@ -256,7 +274,7 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
             Ok(v) => v,
             Err(_) => {
                 res.add_issue("GRO_BAD_COORD", "BLOCKED", &format!("第 {line_no} 行 Z 坐标非法"), "");
-                res.summary = res.issues.last().unwrap().message.clone();
+                res.set_last_summary();
                 return res;
             }
         };
@@ -267,15 +285,16 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
                 &format!("第 {line_no} 行发现非有限数值坐标 (NaN/Inf): ({x}, {y}, {z})"),
                 "体系已发生数值爆炸，请检查初始接触、能量最小化或减小积分步长。",
             );
-            res.summary = res.issues.last().unwrap().message.clone();
+            res.set_last_summary();
             return res;
         }
     }
 
-    let box_parts: Vec<&str> = lines.last().unwrap().split_whitespace().collect();
+    let box_line = lines.last().copied().unwrap_or("");
+    let box_parts: Vec<&str> = box_line.split_whitespace().collect();
     if box_parts.len() < 3 {
         res.add_issue("GRO_BAD_BOX", "BLOCKED", "GRO 末行盒子矢量不完整", "");
-        res.summary = res.issues.last().unwrap().message.clone();
+        res.set_last_summary();
         return res;
     }
     let mut box_vals = Vec::with_capacity(box_parts.len());
@@ -284,7 +303,7 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
             Ok(v) => box_vals.push(v),
             Err(_) => {
                 res.add_issue("GRO_BAD_BOX", "BLOCKED", "GRO 盒子矢量含非数值", "");
-                res.summary = res.issues.last().unwrap().message.clone();
+                res.set_last_summary();
                 return res;
             }
         }
@@ -296,7 +315,7 @@ pub fn validate_gro_structure(gro_path: &Path) -> ValidationResult {
             &format!("GRO 盒子主轴尺寸无效或已坍塌: {:?}", &box_vals[..3]),
             "请检查模拟控压或盒子定义参数。",
         );
-        res.summary = res.issues.last().unwrap().message.clone();
+        res.set_last_summary();
         return res;
     }
 
@@ -311,16 +330,28 @@ pub fn validate_md_log(log_path: &Path) -> ValidationResult {
         return res;
     }
 
-    let content = match fs::read_to_string(log_path) {
-        Ok(c) => c,
+    let (content, truncated) = match read_file_tail_bounded(log_path, MAX_LOG_TAIL_BYTES) {
+        Ok(pair) => pair,
         Err(e) => {
             res.add_issue("LOG_READ_ERROR", "WARNING", &format!("读取日志失败: {e}"), "");
-            res.summary = res.issues[0].message.clone();
+            res.set_last_summary();
             return res;
         }
     };
+    if truncated {
+        res.add_issue(
+            "LOG_TAIL_SCANNED",
+            "INFO",
+            "日志文件超过 16 MiB，已采用有界流式尾扫模式（未全量载入内存）",
+            "如需核查早期步骤，请直接查看原始 .log 文件。",
+        );
+    }
 
-    let fatal_re = Regex::new(r"(?i)Fatal error|Segmentation fault|Program .* aborted").unwrap();
+    static FATAL_RE: OnceLock<Regex> = OnceLock::new();
+    let fatal_re = FATAL_RE.get_or_init(|| {
+        Regex::new(r"(?i)Fatal error|Segmentation fault|Program .* aborted")
+            .unwrap_or_else(|_| unreachable!())
+    });
     if fatal_re.is_match(&content) {
         res.add_issue(
             "GMX_FATAL_ERROR",
@@ -331,7 +362,11 @@ pub fn validate_md_log(log_path: &Path) -> ValidationResult {
     }
 
     // 仅匹配独立 token 中的 NaN/Inf（容忍正常 NPT 瞬时压力波动，不误报 'than'/'info'）
-    let nan_re = Regex::new(r"(?i)(?:^|[^A-Za-z])[-+]?(?:nan|inf)(?:$|[^A-Za-z])").unwrap();
+    static NAN_RE: OnceLock<Regex> = OnceLock::new();
+    let nan_re = NAN_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[^A-Za-z])[-+]?(?:nan|inf)(?:$|[^A-Za-z])")
+            .unwrap_or_else(|_| unreachable!())
+    });
     if nan_re.is_match(&content) {
         res.add_issue(
             "LOG_NON_FINITE_VALUE",
@@ -350,7 +385,11 @@ pub fn validate_md_log(log_path: &Path) -> ValidationResult {
         );
     }
 
-    let settle_re = Regex::new(r"(?i)water molecule starting at atom .* can not be settled").unwrap();
+    static SETTLE_RE: OnceLock<Regex> = OnceLock::new();
+    let settle_re = SETTLE_RE.get_or_init(|| {
+        Regex::new(r"(?i)water molecule starting at atom .* can not be settled")
+            .unwrap_or_else(|_| unreachable!())
+    });
     if settle_re.is_match(&content) {
         res.add_issue(
             "SETTLE_FAILURE",
@@ -586,7 +625,7 @@ pub fn load_structure_for_3d(
         .and_then(|s| s.to_str())
         .unwrap_or("structure")
         .to_string();
-    let content = fs::read_to_string(path)?;
+    let content = read_text_file_bounded(path, MAX_TEXT_READ_BYTES)?;
 
     if ext == "pdb" {
         let mut total_atoms = 0usize;
@@ -652,7 +691,15 @@ pub fn load_structure_for_3d(
         .trim()
         .parse()
         .map_err(|_| CoreError::Validation("GRO 原子数格式无效".into()))?;
-    if lines.len() < total_atoms + 3 {
+    if total_atoms > MAX_GRO_ATOMS {
+        return Err(CoreError::Validation(format!(
+            "GRO 原子数超过安全上限 ({total_atoms} > {MAX_GRO_ATOMS})"
+        )));
+    }
+    let needed = total_atoms
+        .checked_add(3)
+        .ok_or_else(|| CoreError::Validation("GRO 原子数溢出".into()))?;
+    if lines.len() < needed {
         return Err(CoreError::Validation("GRO 原子行数与声明不一致".into()));
     }
     let box_parts: Vec<f32> = lines[total_atoms + 2]

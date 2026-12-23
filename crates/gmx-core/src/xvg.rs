@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::Path;
 
+use crate::text::{read_text_file_bounded, MAX_TEXT_READ_BYTES};
 use crate::CoreError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,9 +18,12 @@ pub struct XvgData {
     pub series: Vec<XvgSeries>,
 }
 
-/// 解析 GROMACS .xvg 图表文件（支持 @ title / xaxis / yaxis / sN legend）
+const MAX_XVG_SERIES: usize = 128;
+const MAX_XVG_POINTS_RAW: usize = 2_000_000;
+
+/// 解析 GROMACS .xvg 图表文件（支持 @ title / xaxis / yaxis / sN legend，兼容 UTF-16/UTF-8 BOM）
 pub fn parse_xvg_file(path: &Path, max_points_per_series: usize) -> Result<XvgData, CoreError> {
-    let raw = fs::read_to_string(path)?;
+    let raw = read_text_file_bounded(path, MAX_TEXT_READ_BYTES)?;
     let mut title = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -59,14 +62,17 @@ pub fn parse_xvg_file(path: &Path, max_points_per_series: usize) -> Result<XvgDa
         let nums: Vec<f64> = t
             .split_whitespace()
             .filter_map(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
             .collect();
         if nums.len() >= 2 {
             let x = nums[0];
-            for (idx, &y) in nums[1..].iter().enumerate() {
+            for (idx, &y) in nums[1..].iter().take(MAX_XVG_SERIES).enumerate() {
                 if cols.len() <= idx {
                     cols.push(Vec::new());
                 }
-                cols[idx].push([x, y]);
+                if cols[idx].len() < MAX_XVG_POINTS_RAW {
+                    cols[idx].push([x, y]);
+                }
             }
         }
     }
@@ -113,6 +119,7 @@ fn extract_quoted(line: &str, keyword: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn parses_xvg_headers_and_series() {

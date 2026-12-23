@@ -353,41 +353,65 @@ export const MoleculeViewport: React.FC<MoleculeViewportProps> = ({
   }, [preview, filteredAtoms, backend, yaw, pitch, zoom, zSliceRatio]);
 
   return (
-    <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 bg-slate-900/90">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
-          <Box className="w-3.5 h-3.5 text-sky-400" />
+    <div
+      className="flex flex-col rounded-xl overflow-hidden"
+      style={{
+        backgroundColor: "var(--bg-panel)",
+        border: "1px solid var(--border-subtle)",
+      }}
+    >
+      <div
+        className="flex items-center justify-between px-3 py-2"
+        style={{
+          backgroundColor: "var(--bg-subtle)",
+          borderBottom: "1px solid var(--border-subtle)",
+        }}
+      >
+        <div
+          className="flex items-center gap-2 text-xs font-medium"
+          style={{ color: "var(--text-primary)" }}
+        >
+          <Box className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
           <span>{lang === "zh" ? "3D 分子与 Z-切片视口" : "3D Molecule & Z-Slice"}</span>
           <span
-            className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-              backend === "WebGPU"
-                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                : "bg-sky-500/20 text-sky-300 border border-sky-500/30"
-            }`}
+            className="px-1.5 py-0.5 rounded text-[10px] font-mono"
+            style={{
+              backgroundColor: backend === "WebGPU" ? "var(--ok-soft)" : "var(--accent-soft)",
+              color: backend === "WebGPU" ? "var(--ok)" : "var(--accent)",
+              border: `1px solid ${backend === "WebGPU" ? "var(--ok)" : "var(--accent-border)"}`,
+            }}
           >
             {backend}
           </span>
         </div>
         <div className="flex items-center gap-1">
           <button
+            type="button"
             onClick={() => setShowSolvent((s) => !s)}
-            className={`px-2 py-0.5 rounded text-[11px] flex items-center gap-1 border transition ${
+            className="gmx-btn gmx-btn-sm"
+            style={
               showSolvent
-                ? "bg-sky-500/15 border-sky-500/40 text-sky-300"
-                : "bg-slate-800 border-slate-700 text-slate-400"
-            }`}
+                ? {
+                    backgroundColor: "var(--accent-soft)",
+                    borderColor: "var(--accent)",
+                    color: "var(--accent)",
+                  }
+                : undefined
+            }
             title={lang === "zh" ? "显示/隐藏溶剂分子" : "Toggle Solvent"}
           >
             <Eye className="w-3 h-3" />
             SOL
           </button>
           <button
+            type="button"
             onClick={() => {
               setYaw(0.65);
               setPitch(0.45);
               setZoom(1.0);
             }}
-            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200"
+            className="p-1 rounded hover:bg-[var(--bg-hover)]"
+            style={{ color: "var(--text-secondary)" }}
             title={lang === "zh" ? "重置视角" : "Reset Camera"}
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -421,11 +445,18 @@ export const MoleculeViewport: React.FC<MoleculeViewportProps> = ({
       >
         <canvas ref={canvasRef} className="w-full h-full block" />
         {preview && (
-          <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono text-slate-300/90 bg-slate-950/70 px-2 py-1 rounded border border-slate-800/80">
+          <div
+            className="pointer-events-none absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono px-2 py-1 rounded"
+            style={{
+              backgroundColor: "rgba(15, 23, 42, 0.78)",
+              color: "#e2e8f0",
+              border: "1px solid rgba(148, 163, 184, 0.25)",
+            }}
+          >
             <span>
               {preview.total_atoms} atoms · Box {preview.box_dims.map((d) => d.toFixed(2)).join("×")} nm
             </span>
-            <span className="text-rose-300">
+            <span style={{ color: "#fda4af" }}>
               Z-cut: {(preview.z_min + (preview.z_max - preview.z_min) * zSliceRatio).toFixed(2)} nm
             </span>
           </div>
@@ -433,9 +464,15 @@ export const MoleculeViewport: React.FC<MoleculeViewportProps> = ({
       </div>
 
       {onZSliceChange && (
-        <div className="px-3 py-2 border-t border-slate-800 bg-slate-900/90 flex items-center gap-2 text-xs">
-          <Layers className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-          <span className="text-slate-400 whitespace-nowrap">
+        <div
+          className="px-3 py-2 flex items-center gap-2 text-xs"
+          style={{
+            backgroundColor: "var(--bg-subtle)",
+            borderTop: "1px solid var(--border-subtle)",
+          }}
+        >
+          <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--danger)" }} />
+          <span className="whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
             {lang === "zh" ? "SA Z-切片:" : "Z-Slice:"}
           </span>
           <input
@@ -447,7 +484,10 @@ export const MoleculeViewport: React.FC<MoleculeViewportProps> = ({
             onChange={(e) => onZSliceChange(parseFloat(e.target.value))}
             className="w-full accent-rose-500"
           />
-          <span className="font-mono text-[11px] text-slate-300 w-10 text-right">
+          <span
+            className="font-mono text-[11px] w-10 text-right"
+            style={{ color: "var(--text-primary)" }}
+          >
             {Math.round(zSliceRatio * 100)}%
           </span>
         </div>

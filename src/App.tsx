@@ -66,6 +66,16 @@ import { CodeEditorPanel } from "./panels/CodeEditorPanel";
 import { TerminalJobsPanel } from "./panels/TerminalJobsPanel";
 import { GmxOmniCommandPanel } from "./panels/GmxOmniCommandPanel";
 import { WorkspaceFolderModal } from "./components/WorkspaceFolderModal";
+import {
+  DEFAULT_FONT_SIZE,
+  FONT_PRESETS,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  THEME_OPTIONS,
+  applyAppearanceSettings,
+  clampFontSize,
+  loadAppearanceSettings,
+} from "./utils/appearance";
 
 type PresetId = "simulation" | "viewer3d" | "analysis" | "split";
 
@@ -452,8 +462,12 @@ function applyPresetLayout(api: DockviewApi, preset: PresetId) {
 
 export const App: React.FC = () => {
   const [lang] = useState<Language>("zh");
-  const [theme, setTheme] = useState<ThemeMode>("light");
+  const [appearance, setAppearance] = useState(() => loadAppearanceSettings());
+  const theme = appearance.theme;
+  const setTheme = (next: ThemeMode) =>
+    setAppearance((prev) => ({ ...prev, theme: next }));
   const [activePreset, setActivePreset] = useState<PresetId>("simulation");
+  const [noticeExpanded, setNoticeExpanded] = useState(false);
   const [workDir, setWorkDir] = useState("./demo_run/full_e2e_test");
   const [overview, setOverview] = useState<WorkspaceOverview | null>(null);
   const [target, setTarget] = useState<ExecutionTarget>({ type: "Local" });
@@ -492,8 +506,8 @@ export const App: React.FC = () => {
   ]);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+    applyAppearanceSettings(appearance);
+  }, [appearance]);
 
   const appendLog = useCallback((stream: "stdout" | "stderr" | "system", text: string) => {
     setLogs((prev) => [
@@ -747,14 +761,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; swatch: string; desc: string }> = [
-    { id: "light", label: "科研浅白", swatch: "#2563eb", desc: "Lab Light · 纯净高对比" },
-    { id: "ivory", label: "象牙论文纸", swatch: "#1f6f78", desc: "Ivory Paper · 暖纸低眩光" },
-    { id: "graphite", label: "暗岩灰", swatch: "#3b82f6", desc: "Graphite Dark · 冷静工程" },
-    { id: "nord", label: "北欧极夜", swatch: "#88c0d0", desc: "Nord Frost · 柔蓝护眼" },
-    { id: "midnight", label: "深海蓝灰", swatch: "#38bdf8", desc: "Midnight Carbon · 高专注" },
-  ];
-
   const currentThemeMeta =
     THEME_OPTIONS.find((item) => item.id === theme) ?? THEME_OPTIONS[0];
 
@@ -932,7 +938,7 @@ export const App: React.FC = () => {
                     }}
                   >
                     <div
-                      className="px-2 py-1 text-[10.5px] font-semibold uppercase"
+                      className="px-2 py-1 text-[10.5px] font-semibold"
                       style={{ color: "var(--text-muted)" }}
                     >
                       打开或聚焦任意自由面板
@@ -985,7 +991,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setThemeMenuOpen((v) => !v)}
-                title="切换 5 套科研视觉配色方案 (Arial + 微软雅黑)"
+                title="切换 9 套科研主题、字体预设与全站字号 (12–26px)"
                 className="gmx-btn gmx-btn-sm"
               >
                 <Palette className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
@@ -999,7 +1005,7 @@ export const App: React.FC = () => {
                     onClick={() => setThemeMenuOpen(false)}
                   />
                   <div
-                    className="absolute right-0 mt-1.5 w-60 rounded-xl p-1.5 z-50 space-y-0.5"
+                    className="absolute right-0 mt-1.5 w-72 rounded-xl p-2 z-50 space-y-2 max-h-[78vh] overflow-y-auto"
                     style={{
                       backgroundColor: "var(--bg-panel)",
                       border: "1px solid var(--border-strong)",
@@ -1007,50 +1013,108 @@ export const App: React.FC = () => {
                     }}
                   >
                     <div
-                      className="px-2 py-1 text-[10.5px] font-semibold uppercase"
+                      className="px-1.5 text-[11px] font-semibold"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      选择界面配色方案 (5 套)
+                      界面配色方案 (9 套：3 浅 / 6 暗)
                     </div>
-                    {THEME_OPTIONS.map((opt) => {
-                      const active = theme === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setTheme(opt.id);
-                            setThemeMenuOpen(false);
-                          }}
-                          className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
-                          style={
-                            active
-                              ? {
-                                  backgroundColor: "var(--accent-soft)",
-                                  color: "var(--accent)",
-                                }
-                              : undefined
-                          }
-                        >
-                          <span
-                            className="w-3 h-3 rounded-full shrink-0 border"
-                            style={{
-                              backgroundColor: opt.swatch,
-                              borderColor: "var(--border-strong)",
-                            }}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="font-semibold leading-tight">{opt.label}</div>
-                            <div
-                              className="text-[10.5px] truncate"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {opt.desc}
+                    <div className="grid grid-cols-1 gap-0.5">
+                      {THEME_OPTIONS.map((opt) => {
+                        const active = theme === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setTheme(opt.id)}
+                            className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: "var(--accent-soft)",
+                                    color: "var(--accent)",
+                                  }
+                                : undefined
+                            }
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full shrink-0 border"
+                              style={{
+                                backgroundColor: opt.swatch,
+                                borderColor: "var(--border-strong)",
+                              }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold leading-tight flex items-center justify-between gap-1">
+                                <span>{opt.label}</span>
+                                <span
+                                  className="text-[10px] font-normal"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {opt.polarity === "light" ? "浅" : "暗"}
+                                </span>
+                              </div>
+                              <div
+                                className="text-[10.5px] truncate"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {opt.desc}
+                              </div>
                             </div>
-                          </div>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      className="pt-2 space-y-2"
+                      style={{ borderTop: "1px solid var(--border-subtle)" }}
+                    >
+                      <div>
+                        <label className="gmx-label">字体预设 (Windows ClearType 原生渲染)</label>
+                        <select
+                          value={appearance.fontPreset}
+                          onChange={(e) =>
+                            setAppearance((prev) => ({ ...prev, fontPreset: e.target.value }))
+                          }
+                          className="gmx-select"
+                        >
+                          {FONT_PRESETS.map((fp) => (
+                            <option key={fp.id} value={fp.id}>
+                              {fp.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span style={{ color: "var(--text-secondary)" }}>全站字号缩放</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAppearance((prev) => ({ ...prev, fontSize: DEFAULT_FONT_SIZE }))
+                            }
+                            className="font-mono hover:underline"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            {appearance.fontSize}px (复位)
+                          </button>
+                        </div>
+                        <input
+                          type="range"
+                          min={MIN_FONT_SIZE}
+                          max={MAX_FONT_SIZE}
+                          step={1}
+                          value={appearance.fontSize}
+                          onChange={(e) =>
+                            setAppearance((prev) => ({
+                              ...prev,
+                              fontSize: clampFontSize(Number(e.target.value)),
+                            }))
+                          }
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </>
               )}
@@ -1067,6 +1131,34 @@ export const App: React.FC = () => {
             onReady={handleReady}
           />
         </main>
+
+        {/* Default-collapsed single-line notice drawer (CapabilityNotice pattern) */}
+        {noticeExpanded && (
+          <div
+            className="shrink-0 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              borderTop: "1px solid var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <span>
+              <strong>能力边界提示：</strong>
+              {isTauriRuntime()
+                ? "当前为桌面端运行时，退出码 0 仅表示进程成功结束，不代表力场/系综/收敛科学校验已通过；请结合 .gro/.log 与平衡判据核查。"
+                : "当前为浏览器预览模式（使用示例数据展示 UI），真实 GROMACS 计算请在 Tauri 桌面端执行。"}
+              {" · "}默认 <code>-maxwarn 0</code>{" · "}区分「回滚（恢复 .bak）」与「复用（载入已有 .xvg/.gro）」。
+            </span>
+            <button
+              type="button"
+              onClick={() => setNoticeExpanded(false)}
+              className="hover:underline shrink-0"
+              style={{ color: "var(--accent)" }}
+            >
+              收起
+            </button>
+          </div>
+        )}
 
         {/* ── 极简状态底栏 (24px) ─────────────────────────────────────────── */}
         <footer
@@ -1092,6 +1184,14 @@ export const App: React.FC = () => {
               文件: .gro({overview?.gro_files?.length ?? 0}) · .xvg(
               {overview?.xvg_files?.length ?? 0}) · .mdp({overview?.mdp_files?.length ?? 0})
             </span>
+            <button
+              type="button"
+              onClick={() => setNoticeExpanded((v) => !v)}
+              className="hover:underline shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {noticeExpanded ? "隐藏边界提示" : "科学边界提示 ▾"}
+            </button>
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <button

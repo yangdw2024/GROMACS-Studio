@@ -5,7 +5,8 @@
 *.ps1 text eol=crlf
 *.bat text eol=crlf
 
-docs/** linguist-documentation
+docs/** linguist-vendored
 *.svg linguist-generated=true
 *.png binary
+*.gif binary
 *.zip binary

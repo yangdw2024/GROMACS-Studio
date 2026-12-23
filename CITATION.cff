@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+title: "GROMACS Studio"
+message: "If you use GROMACS Studio in your research, please cite this software."
+type: software
+authors:
+  - alias: yangdw2024
+    family-names: Yang
+    given-names: Dewu
+repository-code: "https://github.com/yangdw2024/GROMACS-Studio"
+url: "https://github.com/yangdw2024/GROMACS-Studio"
+license: MIT
+version: "0.2.0"
+date-released: "2026-12-22"
+keywords:
+  - gromacs
+  - molecular-dynamics
+  - tauri
+  - react
+  - rust
+  - mcp
+  - scientific-visualization

@@ -1,150 +1,81 @@
-# GROMACS Studio (Next-Gen)
+# GROMACS Studio
 
-> **Next-Generation Molecular Dynamics Workbench & AI Agent MCP Infrastructure**  
-> Built with **Rust + Tauri 2 + React 19 + TypeScript + WebGPU (WGSL)**.
+[![CI](https://github.com/yangdw2024/GROMACS-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/yangdw2024/GROMACS-Studio/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yangdw2024/GROMACS-Studio)](https://github.com/yangdw2024/GROMACS-Studio/releases)
+[![npm](https://img.shields.io/npm/v/@yangdw2024/gromacs-studio)](https://www.npmjs.com/package/@yangdw2024/gromacs-studio)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Current maturity and setup for real jobs are documented in [Job execution and MCP setup](docs/development/2026-11-18/JOBS.md). Migration from the PyQt5 baseline is in progress.
+[English](README.md) | [中文说明](README_ZH.md) | [Full User Manual (中文说明书)](docs/USER_MANUAL.md) | [Validation & Boundaries](docs/VALIDATION.md)
 
----
+**GROMACS Studio** is a next-generation molecular dynamics workbench and official Rust MCP server (`Tauri 2 + React 19 + Dockview + 3Dmol WebGL + ECharts 6 + Rust`), engineered for reproducible GROMACS workflows, `-maxwarn 0` safety auditing, publication-grade 2D/3D visualization, and AI-agent automation.
 
-## 🌟 Overview & Key Innovations
+> **Scientific honesty**: Exit code `0` confirms process completion—never force-field, ensemble, or convergence correctness. Always inspect `.gro`, `md.log`, and equilibrium criteria.
 
-GROMACS Studio is the successor to the archived PyQt5 workbench. The rewrite currently includes a desktop job runner and an MCP interface for submitting and monitoring GROMACS jobs from a prepared TPR.
-
-### Core Architectural Highlights
-
-1. **Rust Core Architecture (`crates/gmx-core`)**:
-   - Zero-overhead, type-safe simulation primitives for MDP generation, GROMACS pipeline orchestrations, and MMPBSA calculations.
-   - The pipeline builder defaults to `-maxwarn 0`. The desktop override form records the submitted reason in `simulation_manifest.json`.
-   - **Spatial Z-Coordinate vs. GRO Record Order Disambiguation**: The Solvent Annealing (SA) evaporation engine strictly distinguishes real 3D spatial coordinates (`z_top`, `z_bottom`) from arbitrary `.gro` line orders (`top`, `bottom`), preventing methodology pitfalls in film formation.
-   - **Physical Simulation Convergence Auditing**: Validates `.gro` geometry and `md.log` energy/LINCS status with explicit domain rules (e.g. pressure fluctuation standard deviation exemptions for NPT steps).
-
-2. **Official Model Context Protocol (MCP) Server (`crates/gmx-mcp`)**:
-   - Implements the Model Context Protocol using the official Rust `rmcp` SDK.
-   - Exposes tools over `stdio`, including `submit_mdrun`, `gromacs_job_status`, `cancel_gromacs_job` and `gromacs_job_report`, plus the following planning and analysis helpers:
-     - `inspect_workspace`: Scans workspaces and detects existing SA film loops.
-     - `validate_structure_and_log`: Checks coordinate sanity and LINCS convergence.
-     - `build_md_pipeline_dry_run`: Generates safe, non-executing GROMACS pipeline commands.
-     - `check_grompp_safety`: Validates `-maxwarn` policies and writes manifest audits.
-     - `parse_ndx_and_convert_mmpbsa`: Parses index groups and calculates 1-based MMPBSA frame ranges from picoseconds.
-     - `preview_gro_structure`: Extracts box geometry and sampled 3D atom coordinates.
-     - `build_remote_ssh_command`: Creates safely POSIX-escaped remote cluster commands.
-     - `build_analysis_tool_command`: Builds commands for all 19 trajectory analysis utilities.
-
-3. **Multi-Target Execution Engine (Local / WSL2 / Linux SSH / SLURM)**:
-   - Direct execution on Windows host without terminal popups (`CREATE_NO_WINDOW`).
-   - Seamless bridge to WSL2 Linux distros with automatic Windows-to-WSL POSIX path conversion (`/mnt/c/...`).
-   - Remote Linux HPC execution via OpenSSH and SLURM (`sbatch` job submission script generator).
-
-4. **WebGPU & Canvas 3D Interactive Viewport (`src/components/MoleculeViewport.tsx`)**:
-   - Direct hardware-accelerated 3D rendering using WGSL vertex & fragment compute shaders.
-   - Graceful fallback to isometric Canvas 3D for headless or WebKitGTK Linux nodes lacking WebGPU drivers.
-   - Real-time SA Z-slice plane visualization, interactive rotation, camera zoom, and solvent visibility toggle.
-
-5. **Modern 3-Pane Workbench Interface**:
-   - React 19 + TypeScript + Vite + Tailwind CSS.
-   - Quick command palette (`Ctrl+K`), Slate Dark & Light theme switching, and seamless `zh`/`en` internationalization.
-   - Interactive SVG/Canvas XVG chart plotter with cursor inspection and auto-scaling.
+![GROMACS Studio Animated Walkthrough](docs/images/demo_walkthrough.gif)
 
 ---
 
-## 🛠 Project Structure
+## Key Features
 
-```text
-GROMACS-Studio/
-├── Cargo.toml                  # Cargo Workspace Root
-├── package.json                # Frontend Package Manifest
-├── vite.config.ts              # Vite + Tailwind v4 config
-├── tsconfig.json               # TypeScript Compiler Config
-│
-├── crates/
-│   ├── gmx-core/               # Pure Rust Scientific Core
-│   │   ├── src/lib.rs
-│   │   ├── src/validation.rs   # -maxwarn 0, GRO/md.log physical rules, manifest
-│   │   ├── src/runner.rs       # 8-stage MD DAG, 19 analysis tools, ndx parser
-│   │   ├── src/mdp.rs          # Simple & Annealing MDP, PLUMED MetaD/ABF
-│   │   ├── src/sa.rs           # Solvent Annealing Z-top/bottom evaporation
-│   │   ├── src/mmpbsa.rs       # gmx_MMPBSA input generator & frame converter
-│   │   ├── src/targets.rs      # WSL2, SSH POSIX escaping, SLURM sbatch
-│   │   └── src/xvg.rs          # XVG parser & downsampling
-│   │
-│   └── gmx-mcp/                # Official Rust rmcp Server
-│       ├── src/lib.rs          # 8 MCP Tool implementations & JSON Schema
-│       └── src/main.rs         # Stdio server entrypoint
-│
-├── src-tauri/                  # Tauri 2 Desktop Host
-│   ├── Cargo.toml
-│   ├── tauri.conf.json         # Window & capability definitions
-│   └── src/
-│       ├── main.rs
-│       └── lib.rs              # 17 Tauri invoke commands & process streaming
-│
-└── src/                        # Modern Frontend UI
-    ├── components/
-    │   ├── MoleculeViewport.tsx # WebGPU 3D Viewport with WGSL shaders
-    │   ├── XvgChart.tsx        # Interactive XVG Plotter
-    │   ├── MaxwarnAuditModal.tsx# Scientific audit dialog for -maxwarn > 0
-    │   ├── ServerChannelModal.tsx# WSL2 & Linux SSH config
-    │   └── CommandPalette.tsx  # Ctrl+K command search
-    ├── tabs/
-    │   ├── MdPipelineTab.tsx   # Part 1: MD Pipeline DAG & SA loop
-    │   ├── StructureTab.tsx    # Part 2: 13 Structure & topology tools
-    │   ├── AdvancedSamplingTab.tsx # Part 3: MDP & PLUMED MetaD/ABF
-    │   ├── TrajectoryTab.tsx   # Part 4: 5-step PBC & 7 trajectory tools
-    │   ├── AnalysisPlottingTab.tsx # Part 5: 19 Analysis tools & XVG
-    │   ├── MmpbsaTab.tsx       # Part 6: MMPBSA free energy
-    │   ├── ScriptTab.tsx       # Part 7: Dry-Run scripts & SLURM sbatch
-    │   └── McpStudioTab.tsx    # AI Agent MCP connection & testing
-    ├── services/
-    │   └── tauriBridge.ts      # Typed bridge with browser demo fallback
-    ├── i18n/
-    │   └── translations.ts     # Complete Chinese & English i18n
-    └── App.tsx                 # 3-Pane Workbench Shell
-```
+- **Dockable Zero-Dead-Panel Workbench**: Free resizing, split presets (`Simulation` / `3D Viewer` / `Analysis` / `Split`), maximize, and pop-out floating groups powered by Dockview.
+- **9 Scientific Themes + 8 Font Presets + ClearType Fidelity**: 3 light (`light`, `ivory`, `cyan`) and 6 neutral-charcoal dark (`graphite`, `nord`, `midnight`, `emerald`, `amber`, `obsidian`) themes, `12–26px` root font scaling, Arial + Microsoft YaHei pairing, and native Windows ClearType (`-webkit-font-smoothing: auto`).
+- **Publication-Grade 2D XVG Plotting (`FloatingPlotCard`)**: Decoupled from UI dark mode (`ACS Bold` white default, `Nature Minimal`, `Transparent Ink`, `Dark Talk`), 7 palettes (incl. Okabe-Ito colorblind-safe), paired `reverseX` / `reverseY`, right-click draggable/resizable control card, 600 DPI PNG, true vector SVG, and CSV / LaTeX (`booktabs`) / Word three-line table exports.
+- **Interactive 3D Molecular Viewport**: `Ball & Stick`, **`Licorice (0.16 Å)`**, `Stick`, `Cartoon`, `Sphere`, `Line`; `Front / Side / Top / Reset` views; independent atom labels (off by default, auto contrast ink); solvent toggle, crystal box, and SA Z-cut plane.
+- **Safe MD Pipeline & SA Evaporation**: Defaults strictly to `-maxwarn 0` with `simulation_manifest.json` override audit logging; distinguishes spatial `z_top`/`z_bottom` from GRO record order; automatic `.bak` backup rollback vs. artifact reuse.
+- **Hardened Rust Core & Official 14-Tool MCP Server (`gmx-mcp`)**: BOM + Windows GBK (CP936) decoding, `64 MiB` bounded reads & `16 MiB` log tail scanning, `MAX_GRO_ATOMS = 5_000_000` OOM guard, `ActiveRunGuard` RAII cleanup, `gmx` allowlist & workspace-dir execution block, WSL2 `bash -s` stdin quoting, strict SSH quoting, and dynamic environment probing (`PATH` / `wsl -l -q` / `~/.ssh/config`).
 
----
+## Feature Gallery
 
-## 🚀 Getting Started
+| MD 12-Step Pipeline (`light`) | 3D Molecular Viewport |
+| :---: | :---: |
+| ![Workbench Light](docs/images/01_workbench_light.png) | ![3D Viewport](docs/images/02_viewer3d_licorice.png) |
+| **Publication 2D XVG + `FloatingPlotCard`** | **Dark Theme (`emerald`) + White ACS Canvas** |
+| ![XVG Floating Card](docs/images/03_xvg_acs_floatcard.png) | ![Emerald Theme](docs/images/04_theme_emerald.png) |
+| **Omni Command Library (90+)** | **AI Agent · MCP Studio** |
+| ![Omni Commands](docs/images/05_omni_commands.png) | ![MCP Studio](docs/images/09_mcp_studio.png) |
 
-### Prerequisites
-
-- **Rust**: 1.80+ (`rustc --version`, `cargo --version`)
-- **Node.js**: 20+ (`node -v`, `npm -v`)
-- **GROMACS** (Optional for local dry-run, required for physical execution): 2020 ~ 2025.
-
-### Building & Running
+## Quick Start
 
 ```bash
-# 1. Install frontend dependencies
-npm install
-
-# 2. Run unit tests across all Rust crates
-cargo test --workspace
-
-# 3. Build frontend bundle
+# Install & run browser UI preview (clearly labeled synthetic demo data)
+npm ci
 npm run build
+npm run preview
 
-# 4. Run desktop application in dev mode
+# Run full Rust tests & Clippy
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Run desktop app (requires Rust 1.80+, Node 20+, Tauri 2 prerequisites)
 npm run tauri dev
+
+# Run frontend & security contract checks
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-### AI Agent MCP Configuration
+## Ecosystem Boundaries
 
-To connect GROMACS Studio to Antigravity, Claude Desktop, or Cursor, add the following to your MCP client config (`claude_desktop_config.json` or Antigravity config):
+| Repository | Responsibility |
+| :--- | :--- |
+| **`GROMACS-Studio`** (this repo) | Next-gen Tauri 2 + React + Rust desktop workbench & `gmx-mcp` server |
+| `GROMACS-GUI` | Mature PyQt5 desktop suite (OPV workflows, legacy portable Windows ZIP) |
+| `WaveCraft` | Multiwfn / quantum-chemistry wavefunction workbench (design standard origin) |
+| `MolNova` | High-scale molecular & trajectory 3D visualization |
 
-```json
-{
-  "mcpServers": {
-    "gromacs-studio": {
-      "command": "<path-to-gromacs-studio>/target/debug/gmx-mcp.exe",
-      "args": []
-    }
-  }
-}
-```
+## Known Limitations
 
----
+See [docs/VALIDATION.md](docs/VALIDATION.md) for full red-team QA evidence and honest disclosures:
+- Cancelling WSL2/SSH jobs terminates the local wrapper process; detached SLURM/nohup descendants require cluster-side `scancel`.
+- Non-Windows non-BOM GBK logs fall back to lossy UTF-8 (Windows uses native `kernel32!MultiByteToWideChar(936)`).
+- CI currently runs on `windows-latest`; Linux/macOS WebKitGTK runners are not yet tested.
 
-## 📄 License
+## Documentation & Governance
 
-MIT License. Copyright (c) 2024-2026 yangdw2024.
+- [User Manual (中文说明书)](docs/USER_MANUAL.md)
+- [Validation & Red-Team Evidence](docs/VALIDATION.md)
+- [Job Execution & MCP Setup](docs/development/2026-11-18/JOBS.md)
+- [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [CODE_OF_CONDUCT](CODE_OF_CONDUCT.md) · [CITATION.cff](CITATION.cff)
+
+## License
+
+MIT License. Copyright (c) 2024–2026 `yangdw2024`.

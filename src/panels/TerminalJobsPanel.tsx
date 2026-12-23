@@ -3,13 +3,21 @@ import {
   Activity,
   Cpu,
   Download,
+  LineChart,
   RefreshCw,
   ShieldCheck,
   Square,
   Terminal,
   Trash2,
 } from "lucide-react";
-import type { LogEntry } from "../types/gromacs";
+import type {
+  CommandSpec,
+  ExecutionTarget,
+  LogEntry,
+  ThemeMode,
+  WorkspaceOverview,
+} from "../types/gromacs";
+import { LiveMonitorPanel } from "./LiveMonitorPanel";
 import {
   cancelJob,
   getJobLogsSince,
@@ -20,24 +28,32 @@ import {
 
 interface TerminalJobsPanelProps {
   workDir: string;
+  overview?: WorkspaceOverview | null;
+  target?: ExecutionTarget;
+  theme?: ThemeMode;
   targetBadge: string;
   logs: LogEntry[];
   activeJob: JobSnapshot | null;
   isRunning: boolean;
   onAppendLog: (stream: "stdout" | "stderr" | "system", text: string) => void;
+  onExecuteCommands?: (cmds: CommandSpec[]) => void;
   onClearLogs: () => void;
   onStopActiveJob: () => void;
 }
 
-type SubView = "live" | "jobs" | "diagnostics" | "manifest";
+type SubView = "live" | "monitor" | "jobs" | "diagnostics" | "manifest";
 
 export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
   workDir,
+  overview = null,
+  target = { type: "Local" },
+  theme = "light",
   targetBadge,
   logs,
   activeJob,
   isRunning,
   onAppendLog,
+  onExecuteCommands,
   onClearLogs,
   onStopActiveJob,
 }) => {
@@ -112,7 +128,14 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
   };
 
   return (
-    <div className="gmx-panel flex flex-col">
+    <div
+      className="h-full w-full flex flex-col overflow-hidden"
+      style={{
+        backgroundColor: "var(--bg-panel)",
+        color: "var(--text-primary)",
+        containerType: "inline-size",
+      }}
+    >
       {/* Toolbar */}
       <div
         className="px-3 py-1.5 flex items-center justify-between gap-2 overflow-x-auto shrink-0"
@@ -125,6 +148,7 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
           {(
             [
               { id: "live", label: "实时终端", icon: Terminal },
+              { id: "monitor", label: "实时监控", icon: LineChart },
               { id: "jobs", label: `作业中心 (${jobHistory.length})`, icon: Activity },
               { id: "diagnostics", label: "系统诊断", icon: Cpu },
               { id: "manifest", label: "审计清单", icon: ShieldCheck },
@@ -172,9 +196,18 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
                   borderColor: "var(--danger)",
                   color: "var(--danger)",
                 }}
+                title={
+                  target.type === "LinuxSsh" && target.scheduler && target.scheduler !== "direct"
+                    ? `调用远端 ${target.scheduler} 取消命令 (scancel/qdel)`
+                    : target.type !== "Local"
+                    ? "终止本地 WSL/SSH 代理进程后仍需核查远端脱离会话子进程"
+                    : "终止当前本地作业"
+                }
               >
                 <Square className="w-3 h-3 fill-current" />
-                停止运行
+                {target.type === "LinuxSsh" && target.scheduler && target.scheduler !== "direct"
+                  ? "取消队列作业"
+                  : "停止运行"}
               </button>
             </>
           )}
@@ -266,6 +299,28 @@ export const TerminalJobsPanel: React.FC<TerminalJobsPanelProps> = ({
             ))}
             <div ref={endRef} />
           </div>
+        )}
+
+        {subView === "monitor" && (
+          <LiveMonitorPanel
+            workDir={workDir}
+            overview={overview}
+            target={target}
+            theme={theme}
+            onExecuteCommands={onExecuteCommands}
+            onAppendLog={onAppendLog}
+          />
+        )}
+
+        {subView === "monitor" && (
+          <LiveMonitorPanel
+            workDir={workDir}
+            overview={overview}
+            target={target}
+            theme={theme}
+            onExecuteCommands={onExecuteCommands}
+            onAppendLog={onAppendLog}
+          />
         )}
 
         {subView === "jobs" && (

@@ -1,13 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiCliBridgeInfo,
   CommandSpec,
   ExecutionTarget,
   GroPreview,
   MdPipelineConfig,
+  MdTelemetrySnapshot,
   MmpbsaConfig,
+  SchedulerKind,
   SlurmJobConfig,
   SolventDeleteResult,
   SolventDeleteStrategy,
+  SshProfile,
   Structure3DData,
   ValidationResult,
   WorkspaceOverview,
@@ -317,7 +321,7 @@ export async function submitJob(target: ExecutionTarget, workDir: string, specs:
           kind: "linux_ssh", id: target.host, label: target.host, host: target.host,
           port: target.port, username: target.username, identity_file: target.identity_file,
           remote_env_script: target.remote_env_script, remote_workdir: target.remote_workdir,
-          remote_gmx_path: "gmx", scheduler: "direct",
+          remote_gmx_path: "gmx", scheduler: target.scheduler ?? "direct",
         };
   return invoke("submit_job", { target: wireTarget, workDir, specs });
 }
@@ -427,4 +431,324 @@ export async function getMcpClientConfig(binaryPath?: string): Promise<string> {
     );
   }
   return invoke("get_mcp_client_config_cmd", { binaryPath: binaryPath ?? null });
+}
+
+// ── Phase A: Live MD Telemetry & Resume Command ──────────────────────────
+export async function readMdTelemetry(
+  logPath: string,
+  byteOffset: number,
+  targetTempK: number | null
+): Promise<MdTelemetrySnapshot> {
+  if (!isTauriRuntime()) {
+    // Clearly labeled synthetic browser-preview sample data (never presented as real MD)
+    const series = Array.from({ length: 24 }, (_, idx) => {
+      const step = idx * 500;
+      const t = 297 + Math.sin(idx * 0.55) * 3.8;
+      return {
+        step,
+        time_ps: idx * 1.0,
+        potential: -124500 - idx * 180 + Math.cos(idx * 0.4) * 320,
+        kinetic: 24800 + Math.sin(idx * 0.5) * 260,
+        total_energy: -99700 - idx * 180,
+        temperature: Number(t.toFixed(2)),
+        pressure: Number((1.0 + Math.sin(idx * 0.8) * 145).toFixed(1)),
+        volume: Number((125.4 - idx * 0.04 + Math.cos(idx * 0.6) * 0.35).toFixed(2)),
+        density: Number((997.2 + idx * 0.15 + Math.sin(idx * 0.6) * 2.1).toFixed(2)),
+      };
+    });
+    const last = series[series.length - 1];
+    return {
+      file_path: `${logPath} (浏览器预览示例)`,
+      file_size: 48210,
+      read_from_offset: 0,
+      next_offset: 48210,
+      truncated: false,
+      reset_detected: false,
+      mode: "md",
+      latest_step: last.step,
+      latest_time_ps: last.time_ps,
+      potential: last.potential,
+      kinetic: last.kinetic,
+      total_energy: last.total_energy,
+      temperature: last.temperature,
+      pressure: last.pressure,
+      volume: last.volume,
+      density: last.density,
+      fmax: null,
+      performance_ns_per_day: 148.6,
+      performance_hours_per_ns: 0.162,
+      eta_text: "示例估算 42m 10s",
+      lincs_warning_count: 0,
+      has_non_finite: false,
+      has_fatal_error: false,
+      finished: false,
+      converged: null,
+      series,
+      alerts: [
+        {
+          code: "BROWSER_PREVIEW",
+          severity: "INFO",
+          message: "当前展示为浏览器预览示例遥测数据，非真实动力学计算结果。",
+          recommendation: "请在 Tauri 桌面端加载真实 md.log 或连接远程 SSH 节点。",
+        },
+      ],
+    };
+  }
+  return invoke("read_md_telemetry_cmd", { logPath, byteOffset, targetTempK });
+}
+
+export async function buildResumeMdrun(deffnm: string, gmxPath = "gmx"): Promise<CommandSpec> {
+  if (!isTauriRuntime()) {
+    const clean = deffnm.trim() || "md";
+    return {
+      program: gmxPath || "gmx",
+      args: ["mdrun", "-deffnm", clean, "-cpi", `${clean}.cpt`, "-append"],
+      stdin: null,
+      description: `断点续跑 mdrun (${clean} -cpi -append)`,
+    };
+  }
+  return invoke("build_resume_mdrun_cmd", { deffnm, gmxPath });
+}
+
+// ── Phase B: Remote SSH / HPC Multi-Node & Scheduler ─────────────────────
+const BROWSER_PROFILES_KEY = "gmx_studio_ssh_profiles_v1";
+
+export async function loadSshProfiles(): Promise<SshProfile[]> {
+  if (!isTauriRuntime()) {
+    try {
+      const raw = localStorage.getItem(BROWSER_PROFILES_KEY);
+      return raw ? (JSON.parse(raw) as SshProfile[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return invoke("load_ssh_profiles_cmd");
+}
+
+export async function saveSshProfiles(profiles: SshProfile[]): Promise<void> {
+  if (!isTauriRuntime()) {
+    localStorage.setItem(BROWSER_PROFILES_KEY, JSON.stringify(profiles));
+    return;
+  }
+  return invoke("save_ssh_profiles_cmd", { profiles });
+}
+
+export async function probeRemoteCluster(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  remoteEnvScript: string | null;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端探测远端 HPC 集群。");
+  }
+  return invoke("probe_remote_cluster_cmd", params);
+}
+
+export async function listRemoteDir(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  remoteDir: string;
+}): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端读取远端目录。");
+  }
+  return invoke("list_remote_dir_cmd", params);
+}
+
+export async function tailRemoteLog(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  remoteLogPath: string;
+  maxBytes?: number;
+  targetTempK?: number | null;
+}): Promise<MdTelemetrySnapshot> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端拉取远端 md.log 遥测。");
+  }
+  return invoke("tail_remote_log_cmd", {
+    host: params.host,
+    port: params.port,
+    username: params.username,
+    identityFile: params.identityFile,
+    remoteLogPath: params.remoteLogPath,
+    maxBytes: params.maxBytes ?? 262144,
+    targetTempK: params.targetTempK ?? null,
+  });
+}
+
+export async function pullRemoteArtifact(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  remoteFile: string;
+  localWorkDir: string;
+  localFilename: string;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端通过 scp 安全拉取远端产物。");
+  }
+  return invoke("pull_remote_artifact_cmd", params);
+}
+
+export async function schedulerSubmit(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  scheduler: SchedulerKind;
+  remoteWorkdir: string;
+  scriptFilename: string;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端提交 HPC 队列作业。");
+  }
+  return invoke("scheduler_submit_cmd", params);
+}
+
+export async function schedulerStatus(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  scheduler: SchedulerKind;
+  jobId: string;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端查询 HPC 队列状态。");
+  }
+  return invoke("scheduler_status_cmd", params);
+}
+
+export async function schedulerCancel(params: {
+  host: string;
+  port: number;
+  username: string;
+  identityFile: string | null;
+  scheduler: SchedulerKind;
+  jobId: string;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端调用 scancel / qdel。");
+  }
+  return invoke("scheduler_cancel_cmd", params);
+}
+
+// ── Phase C: AI Agent & Diagnostic Bridge ────────────────────────────────
+export async function detectAiCliBridges(): Promise<AiCliBridgeInfo[]> {
+  if (!isTauriRuntime()) {
+    return [
+      {
+        id: "codex",
+        name: "OpenAI Codex CLI",
+        available: false,
+        bin_path: null,
+        setup_commands: ["npm install -g @openai/codex", "codex login"],
+        notes: ["浏览器预览模式无法探测本机 PATH，请在桌面端使用。"],
+        warning: null,
+      },
+      {
+        id: "claude",
+        name: "Anthropic Claude Code CLI",
+        available: false,
+        bin_path: null,
+        setup_commands: ["npm install -g @anthropic-ai/claude-code", "claude"],
+        notes: ["浏览器预览模式无法探测本机 PATH，请在桌面端使用。"],
+        warning: null,
+      },
+      {
+        id: "gemini",
+        name: "Google Gemini CLI",
+        available: false,
+        bin_path: null,
+        setup_commands: ["npm install -g @google/gemini-cli", "gemini"],
+        notes: ["浏览器预览模式无法探测本机 PATH，请在桌面端使用。"],
+        warning: "部分个人 Google 账号的免 Key OAuth 通道可能受官方策略限制。",
+      },
+    ];
+  }
+  return invoke("detect_ai_cli_bridges_cmd");
+}
+
+export async function runAiCliBridge(
+  provider: "codex" | "claude" | "gemini",
+  prompt: string,
+  timeoutSecs = 120
+): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端调用本机 AI CLI 桥接（浏览器预览模式请使用 Prompt 接力）。");
+  }
+  return invoke("run_ai_cli_bridge_cmd", { provider, prompt, timeoutSecs });
+}
+
+export async function buildDiagnosticPrompt(params: {
+  taskKind: "diagnose" | "lincs_nan" | "optimize";
+  envSummary: string;
+  manifestJson: string | null;
+  telemetrySummary: string;
+  xvgStats: string | null;
+  userQuestion: string | null;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    const header =
+      params.taskKind === "lincs_nan"
+        ? "请重点排查 LINCS / NaN / Inf 数值崩溃原因并给出可审查修复建议。"
+        : params.taskKind === "optimize"
+        ? "请基于遥测给出下一阶段参数优化与 -cpi -append 续跑建议。"
+        : "请诊断当前模拟执行状态与异常告警，区分退出码 0 与物理收敛。";
+    return [
+      "# GROMACS-Studio 模拟诊断请求（浏览器预览打包）",
+      "",
+      `## 诊断目标\n${header}`,
+      "",
+      `## 运行环境摘要\n\`\`\`text\n${params.envSummary}\n\`\`\``,
+      "",
+      `## 遥测与日志摘要\n\`\`\`text\n${params.telemetrySummary}\n\`\`\``,
+      params.xvgStats ? `\n## 当前 XVG 统计\n\`\`\`text\n${params.xvgStats}\n\`\`\`` : "",
+      params.manifestJson
+        ? `\n## simulation_manifest.json\n\`\`\`json\n${params.manifestJson}\n\`\`\``
+        : "",
+      params.userQuestion ? `\n## 用户补充问题\n${params.userQuestion}` : "",
+      "",
+      "## 安全要求\n仅输出分析与预览建议，任何写文件/执行操作须经用户显式确认。",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+  return invoke("build_diagnostic_prompt_cmd", params);
+}
+
+export async function validateAiEndpoint(endpointUrl: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    if (!endpointUrl.trim().startsWith("https://")) {
+      throw new Error("安全拦截：OpenAI 兼容端点必须使用 https:// 协议。");
+    }
+    return "浏览器预览模式仅做协议格式检查；真实 DNS/SSRF 阻断校验将在桌面端执行。";
+  }
+  return invoke("validate_ai_endpoint_cmd", { endpointUrl });
+}
+
+export async function runOpenAiCompatibleChat(params: {
+  endpointUrl: string;
+  apiKey: string;
+  model: string;
+  prompt: string;
+  timeoutSecs?: number;
+}): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("请在 Tauri 桌面端调用可选 HTTPS API 端点（密钥不落盘、不下发浏览器）。");
+  }
+  return invoke("run_openai_compatible_chat_cmd", {
+    endpointUrl: params.endpointUrl,
+    apiKey: params.apiKey,
+    model: params.model,
+    prompt: params.prompt,
+    timeoutSecs: params.timeoutSecs ?? 90,
+  });
 }

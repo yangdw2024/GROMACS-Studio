@@ -1,4 +1,4 @@
-# GROMACS-Studio 使用说明书（v0.2.0）
+# GROMACS-Studio 使用说明书（v0.3.0）
 
 > 面向分子动力学（MD）科研用户的桌面与 Web 预览工作台完整操作手册。  
 > 设计与工程规范对齐 [WaveCraft 生态规范](https://github.com/yangdw2024/WaveCraft)。  
@@ -44,7 +44,7 @@ python -m unittest discover -s tests -p "test_*.py" -v
 ### 1.3 使用 npm 包（前端静态资源）
 
 ```bash
-npm install @yangdw2024/gromacs-studio@0.2.0
+npm install @yangdw2024/gromacs-studio@0.3.0
 ```
 
 ---
@@ -142,9 +142,33 @@ npm install @yangdw2024/gromacs-studio@0.2.0
 
 ---
 
-## 9. AI Agent MCP 14 工具接入指南
+## 9. AI 智能体诊断闭环与 MCP 14 工具接入指南
 
-`gmx-mcp.exe` 基于官方 Rust `rmcp` SDK（`stdio` 传输），共暴露 **14 个工具**：
+`v0.3.0` 将「AI 智能体 · MCP」面板升级为三模式工作台（对齐 WaveCraft `AiAgentWorkspace`）：
+
+1. **`Prompt 接力 (零 Key)`（默认）**：一键将脱敏后的 `simulation_manifest.json`、最近 `md.log` 遥测与告警、XVG 统计（Mean/SD/Min/Max）及运行环境打包为 Markdown 诊断提示词；严禁包含宿主用户名与密钥，支持复制、粘贴回复及导出 Markdown 报告。
+2. **`本机 CLI 桥接`**：只读探测 `PATH` 中的 `codex` / `claude` / `gemini`（直接参数数组 spawn，**不经 `cmd.exe /C`**，超时清理进程树）。可选折叠式 OpenAI 兼容 HTTPS 端点强制 SSRF 防护（拦截私网/回环/`169.254.169.254`、禁用 `30x` 重定向、`--resolve` IP 钉死防 DNS 重绑定），API Key 仅经 `curl -K -` stdin 内存转发，绝不落盘。
+3. **`外部 MCP (14 工具)`**：`gmx-mcp.exe` 基于官方 Rust `rmcp` SDK（`stdio` 传输），UI 卡片与服务端实露 **14 个工具**完全一致（含 `list_gromacs_jobs` 与 `generate_scientific_report`）。
+
+所有 AI 建议的写入或执行操作（如 `.mdp` 修改、`-cpi -append` 断点续跑）均以「预览 + 人工确认」卡片呈现，绝不静默执行。
+
+### 实时动力学监督驾驶舱（Live Monitor）
+
+在底部「运行终端 & 作业中心」切换至 **`实时监控`** 标签页：
+- 增量有界解析 `md.log`（支持本地与远端 SSH 复用同一套界面），展示 4 张 KPI 卡（`Step/Time`、`Temp/Press`、`ns/day + ETA`、`LINCS/健康度`）；
+- ECharts 实时迷你趋势曲线（支持切换指标、`ACS 白底 / 跟随主题`，保留最近 240 点窗口）；
+- 异常告警单行折叠条（出现 `CRITICAL` 如 `NaN/Inf`、连续温偏 >20%、体积骤降 >30%、`LINCS` 激增时自动展开高亮）；
+- 一键预览并人工确认 `-cpi <deffnm>.cpt -append` 断点续跑命令。
+
+### 多节点 SSH & HPC 队列闭环
+
+在顶栏「计算通道配置」中支持：
+- 保存多个非敏感 SSH 节点 Profile（绝不保存密码或私钥内容）；
+- 一键探测远端调度器（`slurm` / `sge` / `pbs` / `direct`）、`gmx` 版本与 CPU/GPU；
+- 安全列出远端白名单产物（`.xvg/.gro/.pdb/.log/.edr/.top/.itp/.mdp/.json`）并通过 `scp` 拉回本地工作区（覆盖前写 `.bak`）；
+- 队列作业支持真实 `squeue`/`qstat`/`scancel`/`qdel`（严格校验数字/安全字符 Job ID）。
+
+`gmx-mcp.exe` 暴露的 **14 个工具**：
 
 `submit_mdrun`、`gromacs_job_status`、`list_gromacs_jobs`、`cancel_gromacs_job`、`gromacs_job_report`、`generate_scientific_report`、`inspect_workspace`、`validate_structure_and_log`、`build_md_pipeline_dry_run`、`check_grompp_safety`、`parse_ndx_and_convert_mmpbsa`、`preview_gro_structure`、`build_remote_ssh_command`、`build_analysis_tool_command`。
 

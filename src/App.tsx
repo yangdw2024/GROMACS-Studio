@@ -108,7 +108,7 @@ const PANEL_CATALOG: Record<PanelId, { title: string; component: PanelId }> = {
   sampling: { title: "增强采样 / PLUMED", component: "sampling" },
   mmpbsa: { title: "MMPBSA 自由能", component: "mmpbsa" },
   script: { title: "脚本与 SLURM", component: "script" },
-  mcp: { title: "AI Agent · MCP", component: "mcp" },
+  mcp: { title: "AI 智能体 · MCP", component: "mcp" },
   terminal: { title: "运行终端 & 作业中心", component: "terminal" },
 };
 
@@ -382,7 +382,14 @@ const PANEL_COMPONENTS: Record<PanelId, React.FC<IDockviewPanelProps>> = {
     const s = useStudio();
     return (
       <div className="gmx-panel p-4">
-        <McpStudioTab lang={s.lang} />
+        <McpStudioTab
+          lang={s.lang}
+          workDir={s.workDir}
+          overview={s.overview}
+          targetBadge={s.targetBadge}
+          onExecuteCommands={s.handleExecuteCommands}
+          onAppendLog={s.appendLog}
+        />
       </div>
     );
   },
@@ -391,11 +398,15 @@ const PANEL_COMPONENTS: Record<PanelId, React.FC<IDockviewPanelProps>> = {
     return (
       <TerminalJobsPanel
         workDir={s.workDir}
+        overview={s.overview}
+        target={s.target}
+        theme={s.theme}
         targetBadge={s.targetBadge}
         logs={s.logs}
         activeJob={s.activeJob}
         isRunning={s.isRunning}
         onAppendLog={s.appendLog}
+        onExecuteCommands={s.handleExecuteCommands}
         onClearLogs={s.clearLogs}
         onStopActiveJob={s.handleStopActiveJob}
       />
@@ -429,7 +440,7 @@ function applyPresetLayout(api: DockviewApi, preset: PresetId) {
     explorer.group.api.setSize({ width: 235 });
 
     const term = add("terminal", { referencePanel: main, direction: "below" });
-    term.group.api.setSize({ height: 195 });
+    term.group.api.setSize({ height: 250 });
   } else if (preset === "viewer3d") {
     const v3d = add("viewer3d");
     const explorer = add("explorer", { referencePanel: v3d, direction: "left" });
@@ -732,11 +743,17 @@ export const App: React.FC = () => {
     if (!jobId) return;
     try {
       await cancelJob(jobId);
-      appendLog("system", `已发送终止信号至作业 ${jobId.slice(0, 8)}`);
+      if (target.type === "LinuxSsh" && (!target.scheduler || target.scheduler === "direct")) {
+        appendLog("system", `已终止本地 SSH 代理 (${jobId.slice(0, 8)})；请登录远端主机确认脱离会话子进程是否仍在运行。`);
+      } else if (target.type === "Wsl2") {
+        appendLog("system", `已终止本地 WSL 代理 (${jobId.slice(0, 8)})；请核查 WSL 会话内子进程状态。`);
+      } else {
+        appendLog("system", `已发送终止信号至作业 ${jobId.slice(0, 8)}`);
+      }
     } catch (err) {
       appendLog("stderr", `终止失败: ${err}`);
     }
-  }, [jobId, appendLog]);
+  }, [jobId, target, appendLog]);
 
   const requestMaxwarnAudit = useCallback((maxwarn: number, onApproved: () => void) => {
     setAuditModal({ open: true, maxwarn, onApproved });
@@ -747,7 +764,7 @@ export const App: React.FC = () => {
       ? "Local Windows"
       : target.type === "Wsl2"
       ? `WSL2 · ${target.distro}`
-      : `SSH · ${target.username}@${target.host}`;
+      : `SSH · ${target.username}@${target.host}${target.scheduler && target.scheduler !== "direct" ? ` (${target.scheduler})` : ""}`;
 
   const handleReady = (e: DockviewReadyEvent) => {
     dockApiRef.current = e.api;
@@ -1123,7 +1140,7 @@ export const App: React.FC = () => {
         </header>
 
         {/* ── 100% 自由停靠 / 分屏 / 最大化 / 浮窗工作台（彻底告别死面板） ─── */}
-        <main className="flex-1 min-h-0 w-full relative">
+        <main className="flex-1 min-h-0 w-full relative isolate z-0">
           <DockviewReact
             className="gmx-dockview w-full h-full"
             components={PANEL_COMPONENTS}
@@ -1234,11 +1251,16 @@ export const App: React.FC = () => {
         <ServerChannelModal
           open={serverModalOpen}
           lang={lang}
+          workDir={workDir}
           target={target}
           onChangeTarget={(newT) => {
             setTarget(newT);
             appendLog("system", `计算通道已切换至: ${newT.type}`);
           }}
+          onOpenStructure3D={openStructureIn3D}
+          onOpenXvg={openXvgInCanvas}
+          onRefreshWorkspace={refreshWorkspace}
+          onLog={appendLog}
           onClose={() => setServerModalOpen(false)}
         />
 

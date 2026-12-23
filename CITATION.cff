@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/yangdw2024/GROMACS-Studio"
 url: "https://github.com/yangdw2024/GROMACS-Studio"
 license: MIT
-version: "0.2.0"
-date-released: "2026-12-22"
+version: "0.3.0"
+date-released: "2026-12-23"
 keywords:
   - gromacs
   - molecular-dynamics

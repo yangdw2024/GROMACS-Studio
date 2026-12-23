@@ -1,19 +1,35 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 
 use gmx_core::{
+    ai_bridge::{
+        build_diagnostic_prompt, detect_ai_cli_bridges, run_ai_cli_bridge,
+        run_openai_compatible_chat, validate_openai_endpoint_url, AiCliBridgeInfo,
+    },
     mdp::{build_annealing_mdp, build_plumed_abf, build_plumed_metad, build_simple_mdp},
     mmpbsa::{build_mmpbsa_in, MmpbsaConfig},
     runner::{
         build_analysis_command, build_full_md_pipeline, convert_ps_to_mmpbsa_frames,
         detect_existing_sa_loops, parse_ndx_groups, CommandSpec, MdPipelineConfig,
     },
-    sa::{delete_solvent_molecules_gro, rollback_backup_file, SolventDeleteResult, SolventDeleteStrategy},
-    targets::{
-        build_slurm_sbatch_script, build_ssh_command, ExecutionTarget,
-        SlurmJobConfig,
+    sa::{
+        delete_solvent_molecules_gro, rollback_backup_file, SolventDeleteResult,
+        SolventDeleteStrategy,
     },
-    text::{probe_environment, read_text_file_bounded, validate_fs_path, validate_gmx_executable_path, EnvironmentProbe, MAX_TEXT_READ_BYTES},
+    targets::{
+        backup_before_overwrite, build_remote_cluster_probe_cmd, build_remote_list_dir_cmd,
+        build_remote_tail_cmd, build_scheduler_cancel_cmd, build_scheduler_status_cmd,
+        build_scheduler_submit_cmd, build_scp_pull_command, build_slurm_sbatch_script,
+        build_ssh_command, ExecutionTarget, SlurmJobConfig, SshProfile,
+    },
+    telemetry::{
+        build_resume_mdrun_command, parse_md_telemetry_chunk, read_md_telemetry_incremental,
+        MdTelemetrySnapshot,
+    },
+    text::{
+        decode_text_bytes, probe_environment, read_text_file_bounded, validate_cli_arg,
+        validate_fs_path, validate_gmx_executable_path, EnvironmentProbe, MAX_TEXT_READ_BYTES,
+    },
     validation::{
         extract_grompp_warnings, load_structure_for_3d, parse_gro_preview,
         record_maxwarn_override_manifest, validate_gro_structure, validate_md_log, GroPreview,
@@ -22,9 +38,90 @@ use gmx_core::{
     xvg::{parse_xvg_file, XvgData},
 };
 use serde::Serialize;
-
-
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+
+const ALLOWED_LOCAL_WRITE_EXTENSIONS: &[&str] = &[
+    ".xvg", ".gro", ".pdb", ".log", ".edr", ".top", ".itp", ".mdp", ".json", ".sh", ".ps1",
+    ".bat", ".md", ".txt", ".csv",
+];
+
+fn app_state_base_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|base| PathBuf::from(base).join("GROMACS-Studio"))
+}
+
+fn validate_safe_write_path(path: &Path) -> Result<(), String> {
+    validate_fs_path(path).map_err(|e| e.to_string())?;
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("安全拦截：写入路径不允许包含 '..' 路径穿越段".into());
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.is_empty()
+        || !ALLOWED_LOCAL_WRITE_EXTENSIONS
+            .iter()
+            .any(|ext| name.ends_with(ext))
+    {
+        return Err(format!(
+            "安全拦截：写入文件扩展名不在白名单内 ({name})，允许：{}",
+            ALLOWED_LOCAL_WRITE_EXTENSIONS.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+async fn run_command_spec_captured(spec: &CommandSpec, timeout_secs: u64) -> Result<String, String> {
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args)
+        .stdin(if spec.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("无法启动 {}: {e}", spec.program))?;
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), spec.stdin.clone()) {
+        tokio::spawn(async move {
+            let _ = stdin.write_all(input.as_bytes()).await;
+        });
+    }
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs.clamp(5, 120)),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| format!("命令执行超时 ({timeout_secs}s): {}", spec.description))?
+    .map_err(|e| format!("等待命令失败: {e}"))?;
+
+    let stdout = decode_text_bytes(&output.stdout);
+    let stderr = decode_text_bytes(&output.stderr);
+    if output.status.success() {
+        Ok(stdout)
+    } else {
+        Err(format!(
+            "{} 失败 (code={:?}): {}",
+            spec.description,
+            output.status.code(),
+            if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            }
+        ))
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceOverview {
@@ -161,6 +258,22 @@ fn validate_log_cmd(log_path: String) -> ValidationResult {
     validate_md_log(Path::new(&log_path))
 }
 
+// ── Phase A: Live MD Telemetry & Resume Command ─────────────────────────
+#[tauri::command]
+fn read_md_telemetry_cmd(
+    log_path: String,
+    byte_offset: u64,
+    target_temp_k: Option<f64>,
+) -> Result<MdTelemetrySnapshot, String> {
+    read_md_telemetry_incremental(Path::new(&log_path), byte_offset, target_temp_k)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn build_resume_mdrun_cmd(deffnm: String, gmx_path: String) -> Result<CommandSpec, String> {
+    build_resume_mdrun_command(&deffnm, &gmx_path).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn build_md_pipeline_cmd(cfg: MdPipelineConfig) -> Result<Vec<CommandSpec>, String> {
     build_full_md_pipeline(&cfg).map_err(|e| e.to_string())
@@ -238,7 +351,11 @@ fn build_analysis_cmd(
 }
 
 #[tauri::command]
-fn convert_mmpbsa_frames_cmd(start_ps: f64, end_ps: f64, dt_ps: f64) -> Result<(usize, usize), String> {
+fn convert_mmpbsa_frames_cmd(
+    start_ps: f64,
+    end_ps: f64,
+    dt_ps: f64,
+) -> Result<(usize, usize), String> {
     convert_ps_to_mmpbsa_frames(start_ps, end_ps, dt_ps).map_err(|e| e.to_string())
 }
 
@@ -321,32 +438,279 @@ async fn test_ssh_connection_cmd(
     )
     .map_err(|e| e.to_string())?;
 
-    let mut cmd = Command::new(&spec.program);
-    cmd.args(&spec.args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let stdout = run_command_spec_captured(&spec, 20).await?;
+    let version = stdout
+        .lines()
+        .find(|line| line.contains("GROMACS version"))
+        .ok_or("远程命令未返回可识别的 GROMACS 版本")?;
+    Ok(format!("{username}@{host}:{port} · {}", version.trim()))
+}
 
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+// ── Phase B: Remote SSH / HPC Multi-Node & Scheduler Commands ───────────
+#[tauri::command]
+async fn probe_remote_cluster_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    remote_env_script: Option<String>,
+) -> Result<String, String> {
+    let spec = build_remote_cluster_probe_cmd(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        remote_env_script.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    run_command_spec_captured(&spec, 25).await
+}
 
-    cmd.kill_on_drop(true).stdin(Stdio::null());
-    let output = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
-        .await.map_err(|_| "远程 GROMACS 探测超时".to_string())?
-        .map_err(|e| format!("无法启动 ssh: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if output.status.success() {
-        let version = stdout.lines().find(|line| line.contains("GROMACS version"))
-            .or_else(|| stderr.lines().find(|line| line.contains("GROMACS version")))
-            .ok_or("远程命令未返回可识别的 GROMACS 版本")?;
-        Ok(format!("{username}@{host}:{port} · {}", version.trim()))
-    } else {
-        Err(format!(
-            "SSH 连接失败 (code={:?}): {}",
-            output.status.code(),
-            if stderr.is_empty() { stdout } else { stderr }
-        ))
+#[tauri::command]
+async fn list_remote_dir_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    remote_dir: String,
+) -> Result<Vec<String>, String> {
+    let spec = build_remote_list_dir_cmd(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        &remote_dir,
+    )
+    .map_err(|e| e.to_string())?;
+    let out = run_command_spec_captured(&spec, 20).await?;
+    Ok(out
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect())
+}
+
+#[tauri::command]
+async fn tail_remote_log_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    remote_log_path: String,
+    max_bytes: Option<u64>,
+    target_temp_k: Option<f64>,
+) -> Result<MdTelemetrySnapshot, String> {
+    let cap = max_bytes.unwrap_or(262_144);
+    let spec = build_remote_tail_cmd(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        &remote_log_path,
+        cap,
+    )
+    .map_err(|e| e.to_string())?;
+    let raw = run_command_spec_captured(&spec, 20).await?;
+    let len = raw.len() as u64;
+    Ok(parse_md_telemetry_chunk(
+        &raw,
+        &format!("ssh://{username}@{host}:{port}{remote_log_path}"),
+        target_temp_k,
+        0,
+        len,
+        len,
+        len >= cap,
+        false,
+    ))
+}
+
+#[tauri::command]
+async fn pull_remote_artifact_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    remote_file: String,
+    local_work_dir: String,
+    local_filename: String,
+) -> Result<String, String> {
+    let work_dir = Path::new(&local_work_dir);
+    validate_fs_path(work_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(work_dir).map_err(|e| format!("创建本地工作目录失败: {e}"))?;
+    let (spec, dest) = build_scp_pull_command(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        &remote_file,
+        work_dir,
+        &local_filename,
+    )
+    .map_err(|e| e.to_string())?;
+    let bak = backup_before_overwrite(&dest).map_err(|e| e.to_string())?;
+    run_command_spec_captured(&spec, 60).await?;
+    Ok(match bak {
+        Some(bp) => format!("已拉取至 {}（覆盖前已备份 {}）", dest.display(), bp.display()),
+        None => format!("已拉取至 {}", dest.display()),
+    })
+}
+
+#[tauri::command]
+async fn scheduler_submit_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    scheduler: String,
+    remote_workdir: String,
+    script_filename: String,
+) -> Result<String, String> {
+    let spec = build_scheduler_submit_cmd(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        &scheduler,
+        &remote_workdir,
+        &script_filename,
+    )
+    .map_err(|e| e.to_string())?;
+    run_command_spec_captured(&spec, 25).await
+}
+
+#[tauri::command]
+async fn scheduler_status_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    scheduler: String,
+    job_id: String,
+) -> Result<String, String> {
+    let spec = build_scheduler_status_cmd(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        &scheduler,
+        &job_id,
+    )
+    .map_err(|e| e.to_string())?;
+    run_command_spec_captured(&spec, 20).await
+}
+
+#[tauri::command]
+async fn scheduler_cancel_cmd(
+    host: String,
+    port: u16,
+    username: String,
+    identity_file: Option<String>,
+    scheduler: String,
+    job_id: String,
+) -> Result<String, String> {
+    let spec = build_scheduler_cancel_cmd(
+        &host,
+        port,
+        &username,
+        identity_file.as_deref(),
+        &scheduler,
+        &job_id,
+    )
+    .map_err(|e| e.to_string())?;
+    run_command_spec_captured(&spec, 20).await
+}
+
+#[tauri::command]
+fn load_ssh_profiles_cmd() -> Result<Vec<SshProfile>, String> {
+    let Some(base) = app_state_base_dir() else {
+        return Ok(Vec::new());
+    };
+    let path = base.join("ssh_profiles.json");
+    if !path.is_file() {
+        return Ok(Vec::new());
     }
+    let content = read_text_file_bounded(&path, 1024 * 1024).map_err(|e| e.to_string())?;
+    serde_json::from_str::<Vec<SshProfile>>(&content).map_err(|e| format!("解析 SSH 配置失败: {e}"))
+}
+
+#[tauri::command]
+fn save_ssh_profiles_cmd(profiles: Vec<SshProfile>) -> Result<(), String> {
+    for p in &profiles {
+        validate_cli_arg(&p.id, "Profile ID").map_err(|e| e.to_string())?;
+        validate_cli_arg(&p.label, "Profile Label").map_err(|e| e.to_string())?;
+        validate_cli_arg(&p.host, "SSH Host").map_err(|e| e.to_string())?;
+        validate_cli_arg(&p.username, "SSH Username").map_err(|e| e.to_string())?;
+        if let Some(ref k) = p.identity_file {
+            validate_cli_arg(k, "SSH Key Path").map_err(|e| e.to_string())?;
+        }
+    }
+    let base = app_state_base_dir().ok_or("无法确定应用数据目录")?;
+    std::fs::create_dir_all(&base).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    let path = base.join("ssh_profiles.json");
+    let _ = backup_before_overwrite(&path);
+    let json = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("写入 SSH 配置失败: {e}"))
+}
+
+// ── Phase C: AI Agent & Diagnostic Bridge Commands ──────────────────────
+#[tauri::command]
+fn detect_ai_cli_bridges_cmd() -> Vec<AiCliBridgeInfo> {
+    detect_ai_cli_bridges()
+}
+
+#[tauri::command]
+async fn run_ai_cli_bridge_cmd(
+    provider: String,
+    prompt: String,
+    timeout_secs: Option<u64>,
+) -> Result<String, String> {
+    run_ai_cli_bridge(&provider, &prompt, timeout_secs.unwrap_or(120))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn build_diagnostic_prompt_cmd(
+    task_kind: String,
+    env_summary: String,
+    manifest_json: Option<String>,
+    telemetry_summary: String,
+    xvg_stats: Option<String>,
+    user_question: Option<String>,
+) -> String {
+    build_diagnostic_prompt(
+        &task_kind,
+        &env_summary,
+        manifest_json.as_deref(),
+        &telemetry_summary,
+        xvg_stats.as_deref(),
+        user_question.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn validate_ai_endpoint_cmd(endpoint_url: String) -> Result<String, String> {
+    let ep = validate_openai_endpoint_url(&endpoint_url).map_err(|e| e.to_string())?;
+    Ok(format!("已通过 SSRF 校验: {} ({})", ep.url, ep.pinned_ip))
+}
+
+#[tauri::command]
+async fn run_openai_compatible_chat_cmd(
+    endpoint_url: String,
+    api_key: String,
+    model: String,
+    prompt: String,
+    timeout_secs: Option<u64>,
+) -> Result<String, String> {
+    run_openai_compatible_chat(
+        &endpoint_url,
+        &api_key,
+        &model,
+        &prompt,
+        timeout_secs.unwrap_or(90),
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -395,9 +759,7 @@ fn job_status(
 }
 
 #[tauri::command]
-fn list_jobs(
-    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
-) -> Vec<gmx_core::jobs::JobSnapshot> {
+fn list_jobs(jobs: tauri::State<'_, gmx_core::jobs::Jobs>) -> Vec<gmx_core::jobs::JobSnapshot> {
     jobs.list()
 }
 
@@ -411,10 +773,7 @@ fn job_logs_since(
 }
 
 #[tauri::command]
-fn cancel_job(
-    jobs: tauri::State<'_, gmx_core::jobs::Jobs>,
-    id: String,
-) -> Result<(), String> {
+fn cancel_job(jobs: tauri::State<'_, gmx_core::jobs::Jobs>, id: String) -> Result<(), String> {
     jobs.cancel(&id)
 }
 
@@ -447,7 +806,10 @@ async fn pick_folder(initial_path: Option<String>) -> Option<String> {
     if let Some(p) = initial_path.as_deref().filter(|s| !s.trim().is_empty()) {
         dialog = dialog.set_directory(p);
     }
-    dialog.pick_folder().await.map(|handle| handle.path().display().to_string())
+    dialog
+        .pick_folder()
+        .await
+        .map(|handle| handle.path().display().to_string())
 }
 
 #[tauri::command]
@@ -464,17 +826,18 @@ async fn pick_file(
         let ext_slices: Vec<&str> = exts.iter().map(|s| s.as_str()).collect();
         dialog = dialog.add_filter(&name, &ext_slices);
     }
-    dialog.pick_file().await.map(|handle| handle.path().display().to_string())
+    dialog
+        .pick_file()
+        .await
+        .map(|handle| handle.path().display().to_string())
 }
 
 #[tauri::command]
 fn write_file_cmd(path: String, content: String) -> Result<(), String> {
     let p = Path::new(&path);
-    validate_fs_path(p).map_err(|e| e.to_string())?;
-    if p.is_file() {
-        let mut bak = p.as_os_str().to_os_string();
-        bak.push(".bak");
-        let _ = std::fs::copy(p, Path::new(&bak));
+    validate_safe_write_path(p)?;
+    if let Err(e) = backup_before_overwrite(p) {
+        return Err(format!("覆盖前备份 .bak 失败，已终止写入 {path}: {e}"));
     }
     std::fs::write(p, content).map_err(|e| format!("写入文件失败 {path}: {e}"))
 }
@@ -487,9 +850,7 @@ fn read_file_cmd(path: String) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let state_dir = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|base| std::path::PathBuf::from(base).join("GROMACS-Studio").join("jobs"));
+    let state_dir = app_state_base_dir().map(|base| base.join("jobs"));
     let jobs = gmx_core::jobs::Jobs::with_dirs(None, state_dir)
         .unwrap_or_else(|_| gmx_core::jobs::Jobs::default());
     tauri::Builder::default()
@@ -501,6 +862,8 @@ pub fn run() {
             parse_xvg_cmd,
             validate_gro_cmd,
             validate_log_cmd,
+            read_md_telemetry_cmd,
+            build_resume_mdrun_cmd,
             build_md_pipeline_cmd,
             build_mdp_file_cmd,
             build_mmpbsa_in_cmd,
@@ -511,6 +874,20 @@ pub fn run() {
             record_maxwarn_override_cmd,
             build_slurm_script_cmd,
             test_ssh_connection_cmd,
+            probe_remote_cluster_cmd,
+            list_remote_dir_cmd,
+            tail_remote_log_cmd,
+            pull_remote_artifact_cmd,
+            scheduler_submit_cmd,
+            scheduler_status_cmd,
+            scheduler_cancel_cmd,
+            load_ssh_profiles_cmd,
+            save_ssh_profiles_cmd,
+            detect_ai_cli_bridges_cmd,
+            run_ai_cli_bridge_cmd,
+            build_diagnostic_prompt_cmd,
+            validate_ai_endpoint_cmd,
+            run_openai_compatible_chat_cmd,
             submit_job,
             job_status,
             list_jobs,

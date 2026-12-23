@@ -1,9 +1,11 @@
+pub mod ai_bridge;
 pub mod mdp;
 pub mod jobs;
 pub mod mmpbsa;
 pub mod runner;
 pub mod sa;
 pub mod targets;
+pub mod telemetry;
 pub mod text;
 pub mod validation;
 pub mod xvg;

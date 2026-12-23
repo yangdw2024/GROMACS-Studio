@@ -22,6 +22,20 @@ export type TabId =
 
 export type SolventDeleteStrategy = "z_top" | "z_bottom" | "bottom" | "top";
 
+export type SchedulerKind = "direct" | "slurm" | "sge" | "pbs";
+
+export interface SshProfile {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  username: string;
+  identity_file: string | null;
+  remote_env_script: string | null;
+  remote_workdir: string;
+  scheduler: SchedulerKind;
+}
+
 export type ExecutionTarget =
   | { type: "Local" }
   | {
@@ -32,12 +46,15 @@ export type ExecutionTarget =
     }
   | {
       type: "LinuxSsh";
+      id?: string;
+      label?: string;
       host: string;
       port: number;
       username: string;
       identity_file: string | null;
       remote_env_script: string | null;
       remote_workdir: string;
+      scheduler?: SchedulerKind;
     };
 
 export interface CommandSpec {
@@ -180,4 +197,65 @@ export interface LogEntry {
   timestamp: string;
   stream: "stdout" | "stderr" | "system";
   text: string;
+}
+
+export type TelemetrySeverity = "INFO" | "WARNING" | "CRITICAL";
+
+export interface TelemetryAlert {
+  code: string;
+  severity: TelemetrySeverity;
+  message: string;
+  recommendation: string;
+}
+
+export interface TelemetryPoint {
+  step: number;
+  time_ps: number;
+  potential: number | null;
+  kinetic: number | null;
+  total_energy: number | null;
+  temperature: number | null;
+  pressure: number | null;
+  volume: number | null;
+  density: number | null;
+}
+
+export interface MdTelemetrySnapshot {
+  file_path: string;
+  file_size: number;
+  read_from_offset: number;
+  next_offset: number;
+  truncated: boolean;
+  reset_detected: boolean;
+  mode: string;
+  latest_step: number | null;
+  latest_time_ps: number | null;
+  potential: number | null;
+  kinetic: number | null;
+  total_energy: number | null;
+  temperature: number | null;
+  pressure: number | null;
+  volume: number | null;
+  density: number | null;
+  fmax: number | null;
+  performance_ns_per_day: number | null;
+  performance_hours_per_ns: number | null;
+  eta_text: string | null;
+  lincs_warning_count: number;
+  has_non_finite: boolean;
+  has_fatal_error: boolean;
+  finished: boolean;
+  converged: boolean | null;
+  series: TelemetryPoint[];
+  alerts: TelemetryAlert[];
+}
+
+export interface AiCliBridgeInfo {
+  id: string;
+  name: string;
+  available: boolean;
+  bin_path: string | null;
+  setup_commands: string[];
+  notes: string[];
+  warning: string | null;
 }
